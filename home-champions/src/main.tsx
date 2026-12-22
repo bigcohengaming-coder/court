@@ -12,7 +12,7 @@ import { Prizes } from './screens/Prizes'
 import { Welcome } from './screens/Welcome'
 import { useAppState } from './state'
 import { isActive, type ActiveState } from './types'
-import { Button, EmptyState, Toast } from './ui'
+import { Button, CurrentToast, EmptyState, Toast } from './ui'
 
 // The ids are what notification links put in ?tab= (supabase/functions/send-push/payload.ts).
 const TABS = [
@@ -61,7 +61,7 @@ function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAp
 function Home() {
   const { state, stale, error, toast, refresh, act, dismissToast } = useAppState()
   return (
-    <>
+    <CurrentToast.Provider value={toast}>
       <header class="top">
         <h1>{state && isActive(state) ? <bdi>{state.household.name}</bdi> : 'אלופי הבית'}</h1>
       </header>
@@ -78,7 +78,7 @@ function Home() {
               : <EmptyState icon="⏳" title="רק רגע..." />}
           </main>}
       <Toast toast={toast} onDone={dismissToast} />
-    </>
+    </CurrentToast.Provider>
   )
 }
 

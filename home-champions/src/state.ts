@@ -14,17 +14,26 @@ export type Snapshot = {
   toast: { id: number; text: string } | null
 }
 
+/** A cached state, tagged with the user it was loaded for. */
+export type CacheEntry = { user: string; state: State }
+
 export type Deps = {
   call(name: string, args: Record<string, unknown>): Promise<unknown>
   load(): Promise<State>
-  cache: { load(): State | null; save(state: State): void }
+  /** Who is signed in on this phone, known without asking the server. */
+  user(): string | null
+  cache: { load(): CacheEntry | null; save(entry: CacheEntry): void; clear(): void }
 }
 
 const sameCall = (name: string, args: Record<string, unknown>) =>
   JSON.stringify([name, Object.keys(args).sort().map(k => [k, args[k]])])
 
-export function createStore({ call, load, cache }: Deps) {
-  let snapshot: Snapshot = { state: cache.load(), stale: false, error: null, toast: null }
+export function createStore({ call, load, user, cache }: Deps) {
+  let owner = user()
+  const cached = cache.load()
+  let snapshot: Snapshot = {
+    state: cached && cached.user === owner ? cached.state : null, stale: false, error: null, toast: null
+  }
   const listeners = new Set<() => void>()
   const running = new Set<string>()
   let asked = 0, answered = 0, toasts = 0
@@ -35,7 +44,7 @@ export function createStore({ call, load, cache }: Deps) {
   }
 
   async function refresh() {
-    const n = ++asked
+    const n = ++asked, by = owner
     let change: Partial<Snapshot>, fresh: State | undefined
     try {
       fresh = await load()
@@ -43,11 +52,28 @@ export function createStore({ call, load, cache }: Deps) {
     } catch (e) {
       change = { stale: true, error: codeOf(e) }
     }
-    // A later request has already answered, so this answer is old news.
+    // A later request has already answered, or the user has changed, so this answer is old news.
     if (n < answered) return
     answered = n
-    if (fresh) cache.save(fresh)
+    if (fresh && by) cache.save({ user: by, state: fresh })
     set(change)
+  }
+
+  /** Forgets all that was loaded, and whatever is still on its way. */
+  function reset() {
+    cache.clear()
+    answered = ++asked
+    // "No home" is nobody's secret, and clearing it would throw away a form that is being filled in.
+    set({ state: snapshot.state?.me === null ? snapshot.state : null, stale: false, error: null })
+  }
+
+  /** For every auth event: one that leaves the same user signed in changes nothing. */
+  function userChanged(id: string | null) {
+    if (id === owner) return
+    const someoneLeft = owner !== null
+    owner = id
+    if (someoneLeft) reset()
+    void refresh()
   }
 
   const toast = (text: string) => set({ toast: { id: ++toasts, text } })
@@ -81,20 +107,25 @@ export function createStore({ call, load, cache }: Deps) {
     },
     refresh,
     act,
+    reset,
+    userChanged,
     markStale: () => set({ stale: true, error: 'OFFLINE' }),
     dismissToast: () => set({ toast: null })
   }
 }
 
-const CACHE = 'hc.state.v1'
+const CACHE = 'hc.state.v2'
 
 // Storage can be full or forbidden; the app then just starts without a cached state.
 const localCache: Deps['cache'] = {
   load() {
     try { return JSON.parse(localStorage.getItem(CACHE) ?? 'null') } catch { return null }
   },
-  save(state) {
-    try { localStorage.setItem(CACHE, JSON.stringify(state)) } catch { /* see above */ }
+  save(entry) {
+    try { localStorage.setItem(CACHE, JSON.stringify(entry)) } catch { /* see above */ }
+  },
+  clear() {
+    try { localStorage.removeItem(CACHE) } catch { /* see above */ }
   }
 }
 
@@ -102,6 +133,7 @@ const createAppStore = () => createStore({
   call: (name, args) => api.rpc(name, args),
   // get_state is closed to the signed out.
   load: async () => ((await api.userId()) ? api.rpc<State>('get_state') : { me: null }),
+  user: () => api.storedUserId(),
   cache: localCache
 })
 
@@ -118,7 +150,7 @@ export function useAppState() {
     addEventListener('online', refresh)
     addEventListener('offline', store.markStale)
     document.addEventListener('visibilitychange', onVisible)
-    const offAuth = api.onAuthChange(refresh)
+    const offAuth = api.onAuthChange(store.userChanged)
     refresh()
     return () => {
       unsubscribe()

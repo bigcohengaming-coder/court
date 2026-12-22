@@ -13,16 +13,22 @@ const pending: State = { me: { status: 'pending' } }
 const rejected: State = { me: { status: 'rejected' } }
 
 /** A store whose calls and loads stay open until the test answers them. */
-function setup(cached: State | null = null) {
+function setup(cached: State | null = null, { user = 'A' as string | null, taggedFor = 'A' } = {}) {
   const calls: (ReturnType<typeof deferred> & { name: string })[] = []
   const loads: ReturnType<typeof deferred<State>>[] = []
   const saved: State[] = []
+  let entry = cached && { user: taggedFor, state: cached }
   const store = createStore({
     call: (name: string) => { const d = { name, ...deferred() }; calls.push(d); return d.promise },
     load: () => { const d = deferred<State>(); loads.push(d); return d.promise },
-    cache: { load: () => cached, save: s => { saved.push(s) } }
+    user: () => user,
+    cache: {
+      load: () => entry,
+      save: e => { entry = e; saved.push(e.state) },
+      clear: () => { entry = null }
+    }
   })
-  return { store, calls, loads, saved }
+  return { store, calls, loads, saved, cache: () => entry }
 }
 const tick = () => new Promise(r => setTimeout(r))
 
@@ -122,5 +128,68 @@ describe('refresh', () => {
     loads[0].reject(new AppError('OFFLINE'))
     await r
     expect(store.get()).toMatchObject({ state: pending, stale: true, error: 'OFFLINE' })
+  })
+})
+
+describe('a change of user', () => {
+  it('drops the previous user\'s state and cache, even if the next load fails', async () => {
+    const { store, loads, cache } = setup(pending)
+    store.userChanged('B')
+    expect(store.get().state).toBeNull()
+    expect(cache()).toBeNull()
+    loads[0].reject(new AppError('OFFLINE'))
+    await tick()
+    expect(store.get()).toMatchObject({ state: null, stale: true, error: 'OFFLINE' })
+    expect(cache()).toBeNull()
+  })
+
+  it('does the same on signing out', () => {
+    const { store, cache } = setup(pending)
+    store.userChanged(null)
+    expect(store.get().state).toBeNull()
+    expect(cache()).toBeNull()
+  })
+
+  it('ignores an answer to the previous user that arrives after the switch', async () => {
+    const { store, loads, cache } = setup()
+    const old = store.refresh()
+    store.userChanged('B')
+    loads[0].resolve(pending)
+    await old
+    expect(store.get().state).toBeNull()
+    expect(cache()).toBeNull()
+    loads[1].resolve(rejected)
+    await tick()
+    expect(store.get().state).toEqual(rejected)
+    expect(cache()).toEqual({ user: 'B', state: rejected })
+  })
+
+  it('keeps the state on an auth event for the same user', () => {
+    const { store, loads, cache } = setup(pending)
+    store.userChanged('A')
+    expect(store.get().state).toEqual(pending)
+    expect(cache()).not.toBeNull()
+    expect(loads).toHaveLength(0)
+  })
+
+  it.each([['another user', 'B'], ['nobody', null]])('never shows at start a cache left for %s', (_, user) => {
+    const { store } = setup(pending, { user })
+    expect(store.get().state).toBeNull()
+  })
+
+  it('keeps "no home" on screen, which holds nothing of anyone\'s', () => {
+    const { store } = setup({ me: null })
+    store.userChanged('B')
+    expect(store.get().state).toEqual({ me: null })
+  })
+
+  it('loads for someone who signs in, without clearing the screen first', async () => {
+    const { store, loads } = setup(null, { user: null })
+    const first = store.refresh()
+    loads[0].resolve({ me: null })
+    await first
+    store.userChanged('A')
+    expect(store.get().state).toEqual({ me: null })
+    expect(loads).toHaveLength(2)
   })
 })

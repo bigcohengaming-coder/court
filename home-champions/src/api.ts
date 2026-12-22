@@ -6,17 +6,21 @@ export type Api = {
   rpc<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>
   /** Null when signed out. Throws OFFLINE if the session cannot be checked. */
   userId(): Promise<string | null>
+  /** The signed-in user as this phone remembers it: at once, offline too, without checking. */
+  storedUserId(): string | null
   /** Keeps the current session if there is one: a new user would lose the membership. */
   signInAnonymously(): Promise<void>
   signUp(email: string, password: string): Promise<void>
   signIn(email: string, password: string): Promise<void>
-  /** Calls back when a different user signs in, or the user signs out. */
-  onAuthChange(cb: () => void): () => void
+  /** Calls back with the stored user on every auth event, which may well be the same user. */
+  onAuthChange(cb: (userId: string | null) => void): () => void
   /** Calls back when the home changes, and whenever the connection is (re)made. */
   onChanged(syncKey: string, cb: () => void): () => void
 }
 
 const TIMEOUT = 15_000
+// Where supabase-js keeps the session, named so that storedUserId can read it.
+const SESSION = 'hc.auth'
 
 const url: string | undefined = import.meta.env.VITE_SUPABASE_URL
 const key: string | undefined = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -34,7 +38,10 @@ const authError = (e: { message: string; status?: number; code?: string }) => {
 
 function supabaseApi(): Api {
   let made: SupabaseClient | undefined
-  const client = () => (made ??= createClient(url!, key!))
+  const client = () => (made ??= createClient(url!, key!, { auth: { storageKey: SESSION } }))
+  const storedUserId = (): string | null => {
+    try { return JSON.parse(localStorage.getItem(SESSION) ?? 'null')?.user?.id ?? null } catch { return null }
+  }
 
   const userId = async () => {
     const { data, error } = await client().auth.getSession()
@@ -53,19 +60,16 @@ function supabaseApi(): Api {
       return data as T
     },
     userId,
+    storedUserId,
     async signInAnonymously() {
       if (!(await userId())) done(await client().auth.signInAnonymously())
     },
     signUp: async (email, password) => done(await client().auth.signUp({ email, password })),
     signIn: async (email, password) => done(await client().auth.signInWithPassword({ email, password })),
     onAuthChange(cb) {
-      let last: string | null | undefined
-      const { data } = client().auth.onAuthStateChange((_event, session) => {
-        const id = session?.user.id ?? null
-        // Deferred: calling Supabase from inside this callback deadlocks it.
-        if (last !== undefined && id !== last) setTimeout(cb)
-        last = id
-      })
+      // Not the event's session: that is also null when an expired one cannot be renewed offline.
+      // Deferred: calling Supabase from inside this callback deadlocks it.
+      const { data } = client().auth.onAuthStateChange(() => { setTimeout(() => cb(storedUserId())) })
       return () => data.subscription.unsubscribe()
     },
     onChanged(syncKey, cb) {
@@ -79,11 +83,11 @@ function supabaseApi(): Api {
 
 function devApi(base: string): Api {
   const STORE = 'hc.devUser'
-  const listeners = new Set<() => void>()
+  const listeners = new Set<(userId: string | null) => void>()
   const user = (): { id: string; anon: boolean } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
   const become = (id: string, anon: boolean) => {
     localStorage.setItem(STORE, JSON.stringify({ id, anon }))
-    listeners.forEach(cb => cb())
+    listeners.forEach(cb => cb(id))
   }
 
   async function post<T>(path: string, body: unknown, headers: Record<string, string> = {}) {
@@ -112,6 +116,7 @@ function devApi(base: string): Api {
       return post<T>(`/rpc/${name}`, args, u ? { 'x-dev-user': u.id, 'x-dev-anon': String(u.anon) } : {})
     },
     userId: async () => user()?.id ?? null,
+    storedUserId: () => user()?.id ?? null,
     async signInAnonymously() {
       if (!user()) become(crypto.randomUUID(), true)
     },
