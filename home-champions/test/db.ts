@@ -50,6 +50,8 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
       try { await c.query(`set role ${role}`); return (await c.query(text)).rows }
       finally { await c.query('reset role'); c.release() }
     },
+    /** A connection of its own, for holding a transaction open. Release it. */
+    connect: () => pool.connect(),
     close: () => pool.end()
   }
 }

@@ -14,7 +14,8 @@ create table public.chores (
   buyout_price int not null check (buyout_price between 1 and 10000),
   recurrence text not null check (recurrence in ('once', 'daily', 'weekdays')),
   weekdays int[] not null default '{}',  -- 0 is Sunday
-  archived boolean not null default false
+  archived boolean not null default false,
+  once_since timestamptz not null default '-infinity'  -- when a recurring chore last became 'once'
 );
 create index chores_by_household on public.chores (household_id);
 
@@ -35,6 +36,7 @@ create table public.tasks (
   submitted_at timestamptz,
   note text,
   created_on date not null,
+  created_at timestamptz not null default clock_timestamp(),
   done_at timestamptz,
   counted_week date,  -- set by approval: the week the coins and titles belong to
   unique (chore_id, created_on)  -- two spawns at once cannot both make the day's task
@@ -84,6 +86,20 @@ create trigger reopen_tasks after update of role, status on public.members
 for each row when (new.role is distinct from 'child' or new.status <> 'active')
 execute function app.reopen_tasks();
 
+-- An archived chore leaves the board, so a task of one is cancelled instead of returning there.
+create function app.cancel_if_archived() returns trigger language plpgsql set search_path = '' as $$
+begin
+  -- The lock makes a release and an archive take turns, so that neither misses the other.
+  if (select c.archived from public.chores c where c.id = new.chore_id for share) then
+    new.status := 'cancelled';
+  end if;
+  return new;
+end $$;
+
+create trigger cancel_if_archived before update of status on public.tasks
+for each row when (new.status = 'open' and old.status <> 'open')
+execute function app.cancel_if_archived();
+
 ---------------------------------------------------------------------------- weeks and balances
 
 -- The Sunday that starts the week, by the clock in Israel.
@@ -118,11 +134,13 @@ begin
            order by x.id for update
   loop
     continue when c.recurrence = 'weekdays' and extract(dow from on_date)::int <> all (c.weekdays);
-    -- A once chore gets one task ever. Others wait for the last one to be finished.
+    -- A once chore gets one task ever, counting from when it became once.
+    -- No chore gets a new task while its last one is unfinished.
     continue when exists (
       select from public.tasks t
       where t.chore_id = c.id
-        and (c.recurrence = 'once' or t.created_on = on_date or t.status not in ('done', 'cancelled')));
+        and ((c.recurrence = 'once' and t.created_at >= c.once_since)
+             or t.created_on = on_date or t.status not in ('done', 'cancelled')));
 
     insert into public.tasks (household_id, chore_id, name, icon, category,
       personal_value, group_value, buyout_price, created_on)
@@ -225,7 +243,9 @@ begin
     update public.chores x set
       name = c.name, icon = c.icon, category = c.category, personal_value = c.personal_value,
       group_value = c.group_value, buyout_price = c.buyout_price, recurrence = c.recurrence,
-      weekdays = c.weekdays
+      weekdays = c.weekdays,
+      once_since = case when c.recurrence = 'once' and x.recurrence <> 'once'
+                        then clock_timestamp() else x.once_since end
     where x.id = c.id;
   end if;
 
@@ -263,6 +283,14 @@ begin
   end if;
   return t;
 end $$;
+
+-- Archives or brings back the chore whose one task this is. A task made before its chore
+-- became once is not that task, and leaves the chore alone.
+create function app.set_once_archived(t public.tasks, archived boolean) returns void
+language sql set search_path = '' as $$
+  update public.chores c set archived = set_once_archived.archived
+  where c.id = t.chore_id and c.recurrence = 'once' and t.created_at >= c.once_since
+$$;
 
 create function public.assign_task(p_task_id uuid, p_member_id uuid)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -307,7 +335,7 @@ begin
   select t.household_id, v.wallet, t.assignee_id, v.amount, 'earn', t.id, week
   from (values ('personal', t.personal_value), ('group', t.group_value)) v (wallet, amount)
   where v.amount <> 0;
-  update public.chores set archived = true where id = t.chore_id and recurrence = 'once';
+  perform app.set_once_archived(t, true);
 
   perform app.notify(array[t.assignee_id], 'good_news', 'כל הכבוד!',
     format('המטלה "%s" אושרה: %s 🪙 אישיים ו-%s 💎 לקופה', t.name, t.personal_value, t.group_value));
@@ -352,6 +380,7 @@ begin
   where v.amount <> 0;
   update public.tasks set status = 'claimed', counted_week = null, submitted_at = null, note = null
   where id = t.id;
+  perform app.set_once_archived(t, false);
   perform app.touch(m.household_id);
 end $$;
 
@@ -362,15 +391,16 @@ declare
   m public.members := app.require_child();
   t public.tasks := app.lock_task(m.household_id, p_task_id);
 begin
+  -- Before the member lock: a removal holds that row while it waits for the member's tasks.
+  if t.status <> 'open' then
+    raise exception 'TASK_TAKEN';
+  end if;
   -- Holds off a removal until this commits, so that it sees the claim and reopens the task.
   perform from public.members
   where id = m.id and status = 'active' and role = 'child'
   for share;
   if not found then
     raise exception 'NOT_ALLOWED';
-  end if;
-  if t.status <> 'open' then
-    raise exception 'TASK_TAKEN';
   end if;
 
   update public.tasks set status = 'claimed', assignee_id = m.id, assigned_by_parent = false where id = t.id;

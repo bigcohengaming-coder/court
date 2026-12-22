@@ -255,11 +255,105 @@ test('a once chore gets one task and is archived when it is done', async () => {
   expect(await tasksOf()).toHaveLength(1)
   await owner.rpc('approve_task', { p_task_id })
   expect((await state(owner)).chores).toEqual([])
-  await owner.rpc('undo_approval', { p_task_id })
-  expect((await state(owner)).chores).toEqual([])
-  expect((await state(a)).tasks).toMatchObject([{ id: p_task_id, status: 'claimed' }])
   const { chore_id } = await task(p_task_id)
   await expect(owner.rpc('save_chore', { p: { ...chore, id: chore_id } })).rejects.toThrow('BAD_STATE')
+})
+
+test('undoing the approval of a once chore brings the chore back', async () => {
+  const { owner, kids: [a] } = await home()
+  const p_task_id = await submitted(owner, a)
+  await owner.rpc('approve_task', { p_task_id })
+  await owner.rpc('undo_approval', { p_task_id })
+  expect((await state(owner)).chores).toHaveLength(1)
+  expect((await state(a)).tasks).toMatchObject([{ id: p_task_id, status: 'claimed' }])
+  await a.rpc('release_task', { p_task_id })
+  expect((await task(p_task_id)).status).toBe('open')
+  expect(await tasksOf()).toHaveLength(1)
+})
+
+test('a task of an archived chore is cancelled instead of going back to the board', async () => {
+  const { owner, kids: [a, b] } = await home()
+  const held = async (kid: Person) => {
+    const p_task_id = await newTask(owner)
+    await kid.rpc('claim_task', { p_task_id })
+    await owner.rpc('archive_chore', { p_id: (await task(p_task_id)).chore_id })
+    return p_task_id
+  }
+  const cancelled = { status: 'cancelled', assignee_id: null }
+
+  const released = await held(a)
+  await a.rpc('release_task', { p_task_id: released })
+  expect(await task(released)).toMatchObject(cancelled)
+
+  const promoted = await held(a)
+  await owner.rpc('set_member_role', { p_member_id: a.memberId, p_role: 'parent' })
+  expect(await task(promoted)).toMatchObject(cancelled)
+
+  const removed = await held(b)
+  await owner.rpc('remove_member', { p_member_id: b.memberId })
+  expect(await task(removed)).toMatchObject(cancelled)
+})
+
+test('a release racing an archive leaves nothing on the board', async () => {
+  const { owner, kids: [a] } = await home()
+  for (let i = 0; i < 10; i++) {
+    const p_task_id = await newTask(owner)
+    await a.rpc('claim_task', { p_task_id })
+    const p_id = (await task(p_task_id)).chore_id
+    const r = await Promise.allSettled([a.rpc('release_task', { p_task_id }), owner.rpc('archive_chore', { p_id })])
+    expect(r.map(x => x.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect((await task(p_task_id)).status).toBe('cancelled')
+  }
+})
+
+test('a recurring chore that becomes once gets exactly one more task', async () => {
+  const { owner, kids: [a] } = await home()
+  const [{ id: house }] = await db.sql('select id from public.households')
+  const spawn = (d: string) => db.sql('select app.spawn_tasks($1, $2)', [house, d])
+  const finish = async (p_task_id: string) => {
+    await a.rpc('submit_task', { p_task_id })
+    await owner.rpc('approve_task', { p_task_id })
+  }
+  for (const oldTaskIsLive of [false, true]) {
+    const id = await owner.rpc('save_chore', { p: { ...chore, recurrence: 'daily' } })
+    const made = () => db.sql('select id from public.tasks where chore_id=$1 order by created_on', [id])
+    const [{ id: old }] = await made()
+    await a.rpc('claim_task', { p_task_id: old })
+    if (!oldTaskIsLive) await finish(old)
+
+    await owner.rpc('save_chore', { p: { ...chore, id } })
+    if (oldTaskIsLive) {
+      await spawn('2030-01-06')
+      expect(await made()).toHaveLength(1)
+      await finish(old)
+      expect((await state(owner)).chores.map((c: any) => c.id)).toContain(id)
+    }
+    await spawn('2030-01-07')
+    const [, one] = await made()
+    await a.rpc('claim_task', { p_task_id: one.id })
+    await finish(one.id)
+    await spawn('2030-01-08')
+    expect(await made()).toHaveLength(2)
+    expect((await state(owner)).chores.map((c: any) => c.id)).not.toContain(id)
+  }
+})
+
+test('a claim on a taken task does not wait for the member row', async () => {
+  const { owner, kids: [a] } = await home()
+  const p_task_id = await newTask(owner)
+  await a.rpc('claim_task', { p_task_id })
+  // A removal holds the member row while it waits for the member's tasks.
+  const removal = await db.connect()
+  try {
+    await removal.query('begin')
+    await removal.query('select from public.members where id=$1 for update', [a.memberId])
+    const claim = a.rpc('claim_task', { p_task_id }).then(() => 'claimed', e => e.message)
+    const waited = new Promise(r => setTimeout(r, 1000, 'waited'))
+    expect(await Promise.race([claim, waited])).toBe('TASK_TAKEN')
+  } finally {
+    await removal.query('rollback')
+    removal.release()
+  }
 })
 
 test('archiving cancels open tasks but not held ones', async () => {
