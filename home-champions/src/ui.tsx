@@ -111,7 +111,7 @@ export function Section({ title, class: extra = '', children }: { title: string;
 
 /** A member's name, which may be of someone who has since left the home. */
 export const Name = ({ members, id }: { members: Member[]; id: string | null }) =>
-  <bdi>{members.find(m => m.id === id)?.name ?? 'מי שכבר לא בבית'}</bdi>
+  <bdi>{members.find(m => m.id === id)?.name ?? 'כבר לא בבית'}</bdi>
 
 export function Missing({ amount, kind }: { amount: number; kind: CoinKind }) {
   const { emoji, one } = KINDS[kind]

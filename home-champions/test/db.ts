@@ -58,6 +58,8 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
 
 export type Person = User & { memberId: string }
 
+const GIRLS = ['נועה', 'מיה', 'מאיה', 'תמר']
+
 /** A home with an owner, optionally another parent, and named children. PIN is 1234. */
 export async function makeHome(db: Db, children = ['נועה', 'איתי', 'מיה'], secondParent = false) {
   const owner = db.asUser() as Person
@@ -69,7 +71,8 @@ export async function makeHome(db: Db, children = ['נועה', 'איתי', 'מי
     const r = await u.rpc('join_household', { p_code: join_code, p_name: name })
     if (!r.ok) throw new Error(r.reason)
     u.memberId = (await db.sql('select id from public.members where user_id=$1', [u.id]))[0].id
-    await owner.rpc('decide_member', { p_member_id: u.memberId, p_approve: true, p_role: role })
+    await owner.rpc('decide_member', { p_member_id: u.memberId, p_approve: true, p_role: role,
+      p_gender: role === 'child' ? (GIRLS.includes(name) ? 'female' : 'male') : null })
     return u
   }
   const kids: Person[] = []

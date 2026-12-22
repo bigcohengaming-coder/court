@@ -1,6 +1,8 @@
-// The shape of get_state(): migrations 001 (base), 002 (parentUntil) and app.state_extra in 006.
+// The shape of get_state(): migrations 001 (base), 002 (parentUntil),
+// app.state_extra in 006 and the members in 007.
 
 export type Role = 'child' | 'parent'
+export type Gender = 'male' | 'female'
 export type MemberStatus = 'pending' | 'active' | 'rejected' | 'removed'
 
 export type Me = {
@@ -18,7 +20,11 @@ export type Household = {
 }
 
 /** Active members; the owner also gets the pending ones, who have no role yet. */
-export type Member = { id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean }
+export type Member = {
+  id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean
+  /** A child's; null for a parent. */
+  gender: Gender | null
+}
 
 export type TaskStatus = 'open' | 'claimed' | 'submitted' | 'buyout_requested' | 'with_parent' | 'done' | 'cancelled'
 

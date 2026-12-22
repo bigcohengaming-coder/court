@@ -14,7 +14,7 @@ const RATE_LIMITED = 'יותר מדי ניסיונות. נסו שוב בעוד �
 const MESSAGES = new Map(Object.entries({
   NOT_ALLOWED: 'אין לך הרשאה לפעולה הזאת.',
   NOT_ENOUGH_COINS: 'אין מספיק מטבעות.',
-  TASK_TAKEN: 'מישהו כבר לקח את המטלה הזאת.',
+  TASK_TAKEN: 'המטלה הזאת כבר תפוסה.',
   PARENT_LOCKED: 'אזור ההורים ננעל. צריך להזין שוב את הקוד.',
   BAD_STATE: 'זה כבר השתנה. רעננו ונסו שוב.',
   BAD_INPUT: 'משהו בפרטים לא תקין. בדקו ונסו שוב.',

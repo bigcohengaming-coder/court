@@ -53,7 +53,7 @@ async function decide(owner: Page, name: string, approve: boolean) {
   await rpc(owner, 'parent_unlock', { p_pin: '1234' })
   const { members } = await rpc(owner, 'get_state')
   const member = members.find((m: { name: string }) => m.name === name)
-  await rpc(owner, 'decide_member', { p_member_id: member.id, p_approve: approve, p_role: 'child' })
+  await rpc(owner, 'decide_member', { p_member_id: member.id, p_approve: approve, p_role: 'child', p_gender: 'female' })
 }
 
 async function askToJoin(page: Page, code: string, name = 'נועה') {

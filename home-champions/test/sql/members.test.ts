@@ -43,7 +43,7 @@ test('only the owner decides', async () => {
   expect((await parent2.rpc('get_state')).members.some((m: any) => m.status === 'pending')).toBe(false)
   await expect(parent2.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child' })).rejects.toThrow('NOT_ALLOWED')
   await expect(owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'boss' })).rejects.toThrow('BAD_INPUT')
-  await owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child' })
+  await owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child', p_gender: 'female' })
   expect((await u.rpc('get_state')).me).toMatchObject({ status: 'active', role: 'child', isOwner: false })
 })
 

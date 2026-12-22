@@ -208,7 +208,7 @@ test('the proposal goes on without a proposer who left', async () => {
 test('a child made a parent stops voting, and must vote again on coming back', async () => {
   const { owner, kids: [a, b, c], id } = await proposed()
   await owner.rpc('set_member_role', { p_member_id: a.memberId, p_role: 'parent' })
-  await owner.rpc('set_member_role', { p_member_id: a.memberId, p_role: 'child' })
+  await owner.rpc('set_member_role', { p_member_id: a.memberId, p_role: 'child', p_gender: 'male' })
   await yes(b, id)
   await yes(c, id)
   expect((await purchase()).status).toBe('proposed')
@@ -247,7 +247,7 @@ test('a final vote waits for an approval in progress', async () => {
   const late = db.asUser()
   await late.rpc('join_household', { p_code: join_code, p_name: 'תום' })
   const [{ id: lateId }] = await db.sql('select id from public.members where user_id=$1', [late.id])
-  const commit = await held(owner, `select public.decide_member($1, true, 'child')`, [lateId])
+  const commit = await held(owner, `select public.decide_member($1, true, 'child', 'male')`, [lateId])
   const vote = yes(c, id)
   try { expect(await stillWaiting(vote)).toBe(true) } finally { await commit() }
   await vote

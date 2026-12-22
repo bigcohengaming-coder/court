@@ -102,7 +102,7 @@ const sessions = async () => (await db.sql('select user_id from public.parent_se
 
 test('a demoted parent loses access at once', async () => {
   const { owner, parent2 } = await makeHome(db, [], true)
-  await owner.rpc('set_member_role', { p_member_id: parent2.memberId, p_role: 'child' })
+  await owner.rpc('set_member_role', { p_member_id: parent2.memberId, p_role: 'child', p_gender: 'male' })
   await expect(rename(parent2)).rejects.toThrow('NOT_ALLOWED')
   expect(await sessions()).toEqual([owner.id])
   await owner.rpc('set_member_role', { p_member_id: parent2.memberId, p_role: 'parent' })

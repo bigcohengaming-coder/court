@@ -116,7 +116,7 @@ export function createStore({ call, load, user, cache }: Deps) {
   }
 }
 
-const CACHE = 'hc.state.v2'
+const CACHE = 'hc.state.v3'
 
 // Storage can be full or forbidden; the app then just starts without a cached state.
 const localCache: Deps['cache'] = {

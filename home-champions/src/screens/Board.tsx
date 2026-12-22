@@ -100,7 +100,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
       </Section>
 
       {others.length > 0 && (
-        <Section title={child ? 'מה האחרים עושים' : 'מה קורה עכשיו'}>
+        <Section title={child ? 'מה קורה בבית' : 'מה קורה עכשיו'}>
           <ul class="rows">
             {others.map(t => (
               <li key={t.id}>

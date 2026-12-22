@@ -58,8 +58,8 @@ test('a claimed task disappears from the other child\'s open list', async ({ pag
   await card(page, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' }).click()
   await expect(region(other, 'פנויות בלוח').getByRole('article')).toHaveCount(0)
   await expect(region(other, 'פנויות בלוח')).toContainText('אין מטלות פנויות')
-  await expect(region(other, 'מה האחרים עושים')).toContainText('פינוי מדיח')
-  await expect(region(other, 'מה האחרים עושים')).toContainText('נועה')
+  await expect(region(other, 'מה קורה בבית')).toContainText('פינוי מדיח')
+  await expect(region(other, 'מה קורה בבית')).toContainText('נועה')
 
   await card(page, 'פינוי מדיח').getByRole('button', { name: 'להחזיר ללוח' }).click()
   await expect(region(other, 'פנויות בלוח').getByRole('article', { name: 'פינוי מדיח' })).toBeVisible()
@@ -196,9 +196,9 @@ test('champions: titles, and the ranking for the week and for all time', async (
   await open(page, mia, 'champions')
 
   const titles = region(page, 'התארים האחרונים')
-  await expect(titles.getByRole('article', { name: 'אלוף המטלות', exact: true })).toContainText('נועה')
+  await expect(titles.getByRole('article', { name: 'אלופת המטלות', exact: true })).toContainText('נועה')
   await expect(titles.getByRole('article', { name: 'אלופי כביסה', exact: true })).toContainText('איתי')
-  await expect(titles.getByRole('article', { name: 'אלוף מטבח', exact: true })).toContainText('מיה')
+  await expect(titles.getByRole('article', { name: 'אלופת מטבח', exact: true })).toContainText('מיה')
 
   const rows = region(page, 'הדירוג').getByRole('listitem')
   await expect(page.getByRole('button', { name: 'השבוע' })).toHaveAttribute('aria-pressed', 'true')
@@ -284,6 +284,18 @@ test('tied winners of most tasks are named in the plural', async ({ page, reques
   await expect(page.getByRole('article', { name: 'אלופי המטלות', exact: true })).toContainText('איתי')
 })
 
+test('when all the winners are girls, the title is too', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await home.sql(`insert into public.week_results (household_id, week_start)
+    select household_id, app.week_of(now()) - 7 from public.members limit 1`)
+  for (const [kid, category] of [[0, null], [2, null], [1, 'כביסה']] as const)
+    await home.sql(`insert into public.titles (household_id, week_start, category, member_id)
+      select household_id, app.week_of(now()) - 7, $2, id from public.members where id = $1`, [home.kids[kid].memberId, category])
+  await open(page, home.kids[0], 'champions')
+  await expect(page.getByRole('article', { name: 'אלופות המטלות', exact: true })).toContainText('מיה')
+  await expect(page.getByRole('article', { name: 'אלוף כביסה', exact: true })).toContainText('איתי')
+})
+
 test('a changed price does not pop, a balance that rose does', async ({ page, request }) => {
   const pops = await countPops(page)
   const home = await makeHome(request)
@@ -344,7 +356,7 @@ test('a task that a parent is doing', async ({ page, request, browser }) => {
 
   const other = await phoneOf(browser, itay)
   await other.goto('/')
-  await expect(region(other, 'מה האחרים עושים')).toContainText('הורה עושה')
+  await expect(region(other, 'מה קורה בבית')).toContainText('הורה עושה')
 
   await home.owner.rpc('finish_parent_task', { p_task_id: task })
   await page.getByText('מה שהושלם בשבוע האחרון (1)').click()
@@ -385,7 +397,7 @@ test('at 320px, an open dialog and long title names stay on the screen', async (
   await home.give(100000, a)
   await page.setViewportSize({ width: 320, height: 640 })
   await open(page, a, 'champions')
-  await expect(page.getByRole('article', { name: `אלופי ${category}` })).toBeVisible()
+  await expect(page.getByRole('article', { name: `אלופות ${category}` })).toBeVisible()
   expect(await faults(page)).toEqual({ wide: 0, small: [] })
 
   const fits = async () => {

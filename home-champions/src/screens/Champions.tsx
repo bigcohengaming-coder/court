@@ -20,7 +20,9 @@ function LatestTitles({ titles, state: { me, members } }: { titles: Titles | nul
       {titles && <p class="quiet">לשבוע {weekDates(titles.weekStart)}</p>}
       {categories.map(category => {
         const winners = titles!.items.filter(t => t.category === category)
-        const name = `${winners.length > 1 ? 'אלופי' : 'אלוף'} ${category ?? 'המטלות'}`
+        const girls = winners.every(w => members.find(m => m.id === w.memberId)?.gender === 'female')
+        const [one, many] = girls ? ['אלופת', 'אלופות'] : ['אלוף', 'אלופי']
+        const name = `${winners.length > 1 ? many : one} ${category ?? 'המטלות'}`
         return (
           <article key={category ?? ''} class={`card title-card${winners.some(w => w.memberId === me.id) ? ' me' : ''}`} aria-label={name}>
             <span class="icon" aria-hidden="true">{category === null ? '🏆' : '🏅'}</span>

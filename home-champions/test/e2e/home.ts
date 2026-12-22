@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test'
 
 const api = () => process.env.HC_API_URL!
+const GIRLS = ['נועה', 'מיה', 'אביגיל-שושנה בת-ציון']
 
 export type Person = {
   userId: string
@@ -42,7 +43,7 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     const kid = person(true)
     await kid.rpc('join_household', { p_code: join_code, p_name: name })
     kid.memberId = (await sql('select id from public.members where user_id = $1', [kid.userId]))[0].id
-    await owner.rpc('decide_member', { p_member_id: kid.memberId, p_approve: true, p_role: 'child' })
+    await owner.rpc('decide_member', { p_member_id: kid.memberId, p_approve: true, p_role: 'child', p_gender: GIRLS.includes(name) ? 'female' : 'male' })
     kids.push(kid)
   }
 

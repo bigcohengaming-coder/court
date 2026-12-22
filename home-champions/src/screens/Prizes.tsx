@@ -50,7 +50,7 @@ function Proposal({ purchase, state, act, onNo }: { purchase: Purchase; state: A
         <h3><bdi>{purchase.name}</bdi></h3>
         <Gems amount={purchase.price} />
       </div>
-      <p class="quiet">הצעה של <Name members={members} id={purchase.requestedBy} />. קונים רק אם כולם בעד.</p>
+      <p class="quiet">הצעה של <Name members={members} id={purchase.requestedBy} />. קונים רק בהסכמה מלאה.</p>
       {yes.length > 0 && <p data-testid="yes"><span aria-hidden="true">✅</span> בעד: {names(yes)}</p>}
       <p data-testid="waiting"><span aria-hidden="true">⏳</span> עוד לא הצביעו: {names(waiting)}</p>
       {balances.group < purchase.price && (
@@ -141,7 +141,7 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
             : <p>
               המחיר: <span class="nowrap"><bdi>{buy.price}</bdi> <CoinIcon kind="gem" /></span> מהקופה. {onlyChild
                 ? 'הקנייה מתבצעת מיד.'
-                : 'ההצעה היא כבר האישור שלך. הקנייה תתבצע רק אחרי שכל הילדים יאשרו.'}
+                : 'ההצעה היא כבר האישור שלך. הקנייה תתבצע רק בהסכמה מלאה.'}
             </p>}
         </>}
       </ConfirmDialog>
