@@ -353,12 +353,34 @@ test('an undo waits for a spend in progress', async () => {
 
   const spend = await db.connect()
   await spend.query('begin')
-  await spend.query('select from public.members where id=$1 for update', [a.memberId])
+  // Not `for update`: that would also stop the undo's ledger insert, through its foreign key, and the
+  // test would pass without the explicit lock.
+  await spend.query('select from public.members where id=$1 for no key update', [a.memberId])
   const undo = owner.rpc('undo_approval', { p_task_id: id })
   try { expect(await stillWaiting(undo)).toBe(true) }
   finally { await spend.query('commit'); spend.release() }
   await undo
   expect(await personal(a)).toBe(0)
+})
+
+test('two last votes at once pay once', async () => {
+  const { kids: [a, b, c], id } = await proposed()
+  await Promise.all([yes(b, id), yes(c, id)])
+  expect((await purchase()).status).toBe('to_give')
+  expect(await ledger()).toMatchObject([{ wallet: 'group', amount: -30, kind: 'purchase' }])
+  expect(await pot(a)).toBe(10)
+})
+
+test('two cancels at once refund once', async () => {
+  const { owner, parent2, kids: [a], drinkId } = await setup(40, ['נועה'], true)
+  await coin(a, 10)
+  await buy(a, drinkId)
+  const p_purchase_id = (await purchase()).id
+  const r = await Promise.allSettled([owner, parent2].map(p => p.rpc('cancel_purchase', { p_purchase_id })))
+  expect(r.filter(x => x.status === 'fulfilled')).toHaveLength(1)
+  expect((r.find(x => x.status === 'rejected') as PromiseRejectedResult).reason.message).toBe('BAD_STATE')
+  expect((await ledger()).map(l => l.kind)).toEqual(['purchase', 'refund'])
+  expect(await personal(a)).toBe(10)
 })
 
 test('the new functions and tables are closed to anon', async () => {
