@@ -4,9 +4,11 @@
 -- ranking or title, and its approval cannot be undone because there was none.
 
 -- Every spend of personal coins goes through here. The member row lock makes spends take turns.
+-- The household comes first, as the lock order says: the ledger insert would lock it anyway.
 create function app.spend_personal(m public.members, amount int, kind text, task_id uuid, purchase_id uuid)
 returns void language plpgsql set search_path = '' as $$
 begin
+  perform from public.households h where h.id = m.household_id for update;
   perform from public.members x where x.id = m.id for update;
   if app.balance(m.household_id, 'personal', m.id) < spend_personal.amount then
     raise exception 'NOT_ENOUGH_COINS';

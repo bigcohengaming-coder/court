@@ -369,8 +369,15 @@ declare
   t public.tasks := app.lock_task(m.household_id, p_task_id);
 begin
   -- Only an approval sets counted_week, so a task that a parent did cannot be undone.
-  if t.status <> 'done' or t.counted_week is null or not exists (
-    select from public.members x where x.id = t.assignee_id and x.status = 'active' and x.role = 'child') then
+  if t.status <> 'done' or t.counted_week is null then
+    raise exception 'BAD_STATE';
+  end if;
+  -- The member lock makes this take turns with a spend, between its balance check and its insert.
+  perform from public.households h where h.id = m.household_id for update;
+  perform from public.members x
+  where x.id = t.assignee_id and x.status = 'active' and x.role = 'child'
+  for update;
+  if not found then
     raise exception 'BAD_STATE';
   end if;
 
