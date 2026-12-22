@@ -1,6 +1,8 @@
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
+import { usePush } from '../push'
+import { PushCard, pushCard, PushSetting } from './Notifications'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
 import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
@@ -67,9 +69,12 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
   const others = tasks.filter(t => DOING[t.status] && !isMine(t))
   const done = tasks.filter(t => t.status === 'done')
 
+  const push = usePush()
+  const vapidKey = state.vapidPublicKey ?? null
+
   // A card that changes, leaves or arrives moves the buttons below it.
   const guard = useListGuard(JSON.stringify([
-    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id)
+    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push)
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
@@ -80,6 +85,8 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
     <>
       <h2 class="greeting">שלום, <bdi>{me.name}</bdi></h2>
       <Balances state={state} />
+
+      <PushCard push={push} vapidKey={vapidKey} />
 
       <div {...guard.props}>
       {child && (
@@ -140,6 +147,8 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
           </ul>
         </details>
       )}
+
+      <PushSetting push={push} vapidKey={vapidKey} />
 
       <ConfirmDialog open={buyout !== undefined} title="שההורה יעשה את זה?" confirm="לבקש מההורים"
         onClose={() => setBuying(null)} onConfirm={() => act('request_buyout', { p_task_id: buyout!.id })}>

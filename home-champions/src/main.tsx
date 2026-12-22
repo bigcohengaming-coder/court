@@ -5,6 +5,7 @@ import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { configured } from './api'
 import { messageFor } from './errors'
+import { useKeepPush } from './push'
 import { Board } from './screens/Board'
 import { Champions } from './screens/Champions'
 import { waitingCount } from './parents/Approvals'
@@ -30,7 +31,15 @@ function useTab() {
   useEffect(() => {
     const read = () => setTab(tabInUrl())
     addEventListener('popstate', read)
-    return () => removeEventListener('popstate', read)
+    // A tapped notification, while the app is open (public/sw.js).
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.type === 'open') go(new URL(e.data.url, location.origin).searchParams.get('tab') ?? 'board')
+    }
+    navigator.serviceWorker?.addEventListener('message', onMessage)
+    return () => {
+      removeEventListener('popstate', read)
+      navigator.serviceWorker?.removeEventListener('message', onMessage)
+    }
   }, [])
   const go = (id: string) => {
     history.replaceState(null, '', `?tab=${id}`)
@@ -71,6 +80,8 @@ function Home() {
   const outside = useRef<OutsideState | null>(null)
   if (state) outside.current = isActive(state) ? null : state
   const shown = state ?? outside.current
+  const home = state && isActive(state) ? state : null
+  useKeepPush(home?.me.id ?? null, home?.vapidPublicKey ?? null, stale)
   const [, setCodeSeen] = useState(false)
   return (
     <CurrentToast.Provider value={toast}>

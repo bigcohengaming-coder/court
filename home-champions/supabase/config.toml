@@ -1,0 +1,3 @@
+# Cron sends no user token. The function checks a shared secret itself, before anything else.
+[functions.send-push]
+verify_jwt = false

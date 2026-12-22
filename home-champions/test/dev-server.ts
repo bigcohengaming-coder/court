@@ -70,6 +70,7 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       const tables = await db.sql(`select format('%I.%I', schemaname, tablename) as name
         from pg_tables where schemaname = 'public' or (schemaname, tablename) = ('realtime', 'sent')`)
       await db.sql(`truncate ${tables.map(t => t.name).join(', ')} cascade`)
+      await db.sql('update app.push_config set vapid_public = null, vapid_private = null, function_url = null')
       accounts.clear()
       return send(res, 200, null)
     }

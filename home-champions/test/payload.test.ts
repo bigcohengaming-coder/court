@@ -15,3 +15,7 @@ test('each notification opens the right tab', () => {
   expect(url('titles', 'parent')).toBe('/?tab=champions')
   for (const kind of ['reminder', 'good_news', 'rejected', 'assigned']) expect(url(kind, 'parent')).toBe('/?tab=board')
 })
+
+test('a payload is tagged with its notification, so that sending it again replaces it', () => {
+  expect(toPayload({ id: 'n1', kind: 'assigned', role: 'child', title: 'כ', body: 'ת' }).tag).toBe('n1')
+})

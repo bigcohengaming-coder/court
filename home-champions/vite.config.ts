@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Plugin } from 'vite'
+import { loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
 import preact from '@preact/preset-vite'
 
@@ -13,6 +14,25 @@ export function fillWorker(source: string, version: string, shell: string[]) {
   }
   return fill(fill(source, "const VERSION = 'dev'", `const VERSION = '${version}'`),
     "const SHELL = ['/']", `const SHELL = ${JSON.stringify(shell)}`)
+}
+
+/** A deploy without them would publish an app that only says it is not connected. Render sets RENDER
+ * while building; local builds and tests may go without. */
+export function requireConfig(env: Record<string, string | undefined>) {
+  const missing = ['VITE_SUPABASE_URL', 'VITE_SUPABASE_PUBLISHABLE_KEY'].filter(name => !env[name])
+  if (env.RENDER && missing.length) {
+    throw new Error(`Cannot deploy without ${missing.join(' and ')}. Set them in the Render service's Environment.`)
+  }
+}
+
+function deployConfig(): Plugin {
+  return {
+    name: 'deploy-config',
+    apply: 'build',
+    config(config, { mode }) {
+      requireConfig({ ...loadEnv(mode, config.root ?? process.cwd()), RENDER: process.env.RENDER })
+    }
+  }
 }
 
 /** Writes into the built sw.js what to keep for offline, and a version that follows its content. */
@@ -41,7 +61,7 @@ function shellForWorker(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [preact(), shellForWorker()],
+  plugins: [preact(), deployConfig(), shellForWorker()],
   test: {
     include: ['test/**/*.test.ts'],
     globalSetup: ['test/cluster.ts'],

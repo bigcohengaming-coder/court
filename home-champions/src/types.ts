@@ -1,5 +1,5 @@
 // The shape of get_state(): migrations 001 (base), 002 (parentUntil),
-// app.state_extra in 006 and the members in 007.
+// the members in 007 and app.state_extra in 009.
 
 export type Role = 'child' | 'parent'
 export type Gender = 'male' | 'female'
@@ -77,6 +77,9 @@ export type ActiveState = {
   purchases: Purchase[]
   rankings: { week: Rank[]; total: Rank[] }
   titles: Titles | null
+  /** What phones subscribe to notifications with; null until the sender's first run. Missing in a
+   * state cached before there were notifications. */
+  vapidPublicKey?: string | null
   /** Sent to parents only. */
   chores?: Chore[]
 }

@@ -1,5 +1,5 @@
 // Keeps the app's own files, so that it opens offline. Data is never kept: requests to
-// Supabase and RPCs pass straight through.
+// Supabase and RPCs pass straight through. Also shows push notifications and answers taps on them.
 // The build fills in these two (vite.config.ts).
 const VERSION = 'dev'
 const SHELL = ['/']
@@ -49,4 +49,40 @@ self.addEventListener('fetch', event => {
       ? kept(url.pathname).then(hit => hit ?? fetch(request))
       : networkFirst(request, url.pathname))
   }
+})
+
+// ------------------------------------------------------------------------- notifications
+
+// Every push shows a notification, even one that cannot be read: a browser may take the
+// permission away from a site that receives a push and shows nothing.
+self.addEventListener('push', event => {
+  let data = null
+  try { data = event.data.json() } catch { /* shown with the app's name alone */ }
+  event.waitUntil(self.registration.showNotification(data?.title || 'אלופי הבית', {
+    body: data?.body, dir: 'rtl', lang: 'he', icon: '/icons/icon-192.png', tag: data?.tag,
+    data: { url: data?.url || '/' }
+  }))
+})
+
+/** A path of this app, else its start. A notification never leads anywhere else. */
+function ownPath(url) {
+  if (typeof url !== 'string' || !url.startsWith('/')) return '/'
+  return new URL(url, location.origin).origin === location.origin ? url : '/'
+}
+
+async function openAt(url) {
+  const [open] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  if (open) {
+    try {
+      // The app switches its tab by itself (src/main.tsx), without loading again.
+      open.postMessage({ type: 'open', url })
+      return await open.focus()
+    } catch { /* a window that cannot be brought forward: open one */ }
+  }
+  await self.clients.openWindow(url)
+}
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  event.waitUntil(openAt(ownPath(event.notification.data?.url)))
 })
