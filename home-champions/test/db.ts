@@ -78,5 +78,5 @@ export async function makeHome(db: Db, children = ['נועה', 'איתי', 'מי
 }
 
 async function unlock(u: User) {
-  await u.rpc('parent_unlock', { p_pin: '1234' }).catch(e => { if (!/does not exist/.test(e.message)) throw e })
+  await u.rpc('parent_unlock', { p_pin: '1234' })
 }

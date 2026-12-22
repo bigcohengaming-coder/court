@@ -168,3 +168,14 @@ test('a notification with a dedupe key reaches each active member once', async (
   const rows = await db.sql(`select member_id from public.notifications where kind = 'k'`)
   expect(rows.map(r => r.member_id).sort()).toEqual([owner.memberId, kids[0].memberId].sort())
 })
+
+test('every table has row security on and no policies', async () => {
+  expect(await db.sql(`select relname from pg_class
+    where relnamespace = 'public'::regnamespace and relkind in ('r', 'p') and not relrowsecurity`)).toEqual([])
+  expect(await db.sql(`select tablename, policyname from pg_policies where schemaname = 'public'`)).toEqual([])
+})
+
+test('every public function is security definer with an empty search_path', async () => {
+  expect(await db.sql(`select proname from pg_proc where pronamespace = 'public'::regnamespace
+    and (not prosecdef or not coalesce(proconfig @> array['search_path=""'], false))`)).toEqual([])
+})
