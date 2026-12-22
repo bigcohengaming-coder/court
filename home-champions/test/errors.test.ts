@@ -27,11 +27,18 @@ describe('messageFor', () => {
 
 describe('sign-in failures', () => {
   it.each(['invalid_credentials', 'user_already_exists', 'email_exists', 'email_address_invalid', 'weak_password',
-    'email_not_confirmed', 'over_request_rate_limit', 'over_email_send_rate_limit'])(
+    'email_not_confirmed', 'over_request_rate_limit', 'over_email_send_rate_limit', 'email_address_not_authorized'])(
     '%s has its own Hebrew message', code => {
       expect(messageFor(code)).not.toBe(messageFor('UNKNOWN'))
       expect(messageFor(code)).toMatch(/[א-ת]/)
     })
+})
+
+describe('mail limits', () => {
+  it('says to wait about an hour, and which address the built-in mailer can reach', () => {
+    expect(messageFor('over_email_send_rate_limit')).toMatch(/מיילים.*שעה/)
+    expect(messageFor('email_address_not_authorized')).toContain('Supabase')
+  })
 })
 
 describe('toAppError', () => {

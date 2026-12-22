@@ -24,7 +24,10 @@ const send = (res: ServerResponse, status: number, body: unknown) => {
 export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pgUrl?: string } = {}) {
   const cluster = pgUrl ? undefined : await startCluster()
   const db = await freshDb(pgUrl ?? cluster!.url)
-  const accounts = new Map<string, { password: string; userId: string }>()
+  const accounts = new Map<string, { password: string; userId: string; confirmed: boolean }>()
+  // Off until /test/confirmation, which makes sign-up behave as with Supabase's "Confirm email".
+  let confirmation: { mailError?: string } | null = null
+  const outbox: { email: string; redirectTo: string }[] = []
   const streams = new Map<ServerResponse, string>()
 
   const listener = await db.connect()
@@ -52,19 +55,39 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       return send(res, 200, await user.rpc(path.pathname.slice('/rpc/'.length), body))
     }
     if (path.pathname === '/auth') {
-      const { action, email, password } = body
+      const { action, email, password, redirectTo } = body
       const account = accounts.get(email)
       const refuse = (code: string) => send(res, 400, { message: code, code })
+      const mail = () => {
+        if (confirmation?.mailError) return refuse(confirmation.mailError)
+        outbox.push({ email, redirectTo })
+        return send(res, 200, {})
+      }
+      if (action === 'resend') return mail()
       if (action === 'signUp') {
-        if (account) return refuse('user_already_exists')
+        // Supabase answers a second sign-up of an unconfirmed address with another mail,
+        // and keeps the first password.
+        if (account) return account.confirmed ? refuse('user_already_exists') : mail()
         if (String(password).length < 6) return refuse('weak_password')
         const userId = randomUUID()
-        accounts.set(email, { password, userId })
-        return send(res, 200, { userId })
+        if (confirmation?.mailError) return mail()
+        accounts.set(email, { password, userId, confirmed: !confirmation })
+        return confirmation ? mail() : send(res, 200, { userId })
       }
       if (account?.password !== password) return refuse('invalid_credentials')
+      if (!account!.confirmed) return refuse('email_not_confirmed')
       return send(res, 200, { userId: account!.userId })
     }
+    if (path.pathname === '/test/confirmation') {
+      confirmation = { mailError: body.mailError }
+      return send(res, 200, null)
+    }
+    // As clicking the emailed link does.
+    if (path.pathname === '/test/confirm') {
+      accounts.get(body.email)!.confirmed = true
+      return send(res, 200, null)
+    }
+    if (path.pathname === '/test/outbox') return send(res, 200, outbox)
     if (path.pathname === '/test/sql') return send(res, 200, await db.sql(body.sql, body.params))
     if (path.pathname === '/test/reset') {
       const tables = await db.sql(`select format('%I.%I', schemaname, tablename) as name
@@ -72,6 +95,8 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       await db.sql(`truncate ${tables.map(t => t.name).join(', ')} cascade`)
       await db.sql('update app.push_config set vapid_public = null, vapid_private = null, function_url = null')
       accounts.clear()
+      confirmation = null
+      outbox.length = 0
       return send(res, 200, null)
     }
     send(res, 404, { message: 'NOT_FOUND' })

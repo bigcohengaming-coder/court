@@ -12,7 +12,10 @@ export type Api = {
   account(): Promise<string | null>
   /** Keeps the current session if there is one: a new user would lose the membership. */
   signInAnonymously(): Promise<void>
-  signUp(email: string, password: string): Promise<void>
+  /** 'confirm': the account is made, and signs in only after its emailed link is clicked. */
+  signUp(email: string, password: string): Promise<'in' | 'confirm'>
+  /** Sends the confirmation email again. */
+  resend(email: string): Promise<void>
   signIn(email: string, password: string): Promise<void>
   /** Calls back with the stored user on every auth event, which may well be the same user. */
   onAuthChange(cb: (userId: string | null) => void): () => void
@@ -40,7 +43,11 @@ const authError = (e: { message: string; status?: number; code?: string }) => {
 
 function supabaseApi(): Api {
   let made: SupabaseClient | undefined
-  const client = () => (made ??= createClient(url!, key!, { auth: { storageKey: SESSION } }))
+  // The only links into the app are the confirmation emails, whose tokens are not to be used
+  // (email-link.ts), so the client leaves the address alone.
+  const client = () => (made ??= createClient(url!, key!, {
+    auth: { storageKey: SESSION, flowType: 'implicit', detectSessionInUrl: false }
+  }))
   const storedUserId = (): string | null => {
     try { return JSON.parse(localStorage.getItem(SESSION) ?? 'null')?.user?.id ?? null } catch { return null }
   }
@@ -71,11 +78,16 @@ function supabaseApi(): Api {
       if (!(await userId())) done(await client().auth.signInAnonymously())
     },
     async signUp(email, password) {
-      const { data, error } = await client().auth.signUp({ email, password })
+      const options = { emailRedirectTo: location.origin }
+      const { data, error } = await client().auth.signUp({ email, password, options })
       done({ error })
-      // A project that confirms emails gives no session until the link is clicked.
-      if (!data.session) throw new AppError('email_not_confirmed')
+      if (data.session) return 'in'
+      // With confirmation on, a taken address is not an error: it is a user with no identities.
+      if (data.user?.identities?.length === 0) throw new AppError('user_already_exists')
+      return 'confirm'
     },
+    resend: async email =>
+      done(await client().auth.resend({ type: 'signup', email, options: { emailRedirectTo: location.origin } })),
     signIn: async (email, password) => done(await client().auth.signInWithPassword({ email, password })),
     onAuthChange(cb) {
       // Not the event's session: that is also null when an expired one cannot be renewed offline.
@@ -116,9 +128,10 @@ function devApi(base: string): Api {
     return json as T
   }
 
-  const email = (action: 'signUp' | 'signIn') => async (email: string, password: string) => {
-    const { userId } = await post<{ userId: string }>('/auth', { action, email, password })
-    become(userId, false, email)
+  const auth = async (action: 'signUp' | 'signIn' | 'resend', email: string, password?: string) => {
+    const { userId } = await post<{ userId?: string }>('/auth', { action, email, password, redirectTo: location.origin })
+    if (userId) become(userId, false, email)
+    return userId ? 'in' as const : 'confirm' as const
   }
 
   return {
@@ -132,8 +145,9 @@ function devApi(base: string): Api {
     async signInAnonymously() {
       if (!user()) become(crypto.randomUUID(), true)
     },
-    signUp: email('signUp'),
-    signIn: email('signIn'),
+    signUp: (email, password) => auth('signUp', email, password),
+    async resend(email) { await auth('resend', email) },
+    async signIn(email, password) { await auth('signIn', email, password) },
     onAuthChange(cb) {
       listeners.add(cb)
       return () => { listeners.delete(cb) }

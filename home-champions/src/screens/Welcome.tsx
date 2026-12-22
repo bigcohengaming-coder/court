@@ -5,13 +5,14 @@ import { api } from '../api'
 import { codeOf, messageFor } from '../errors'
 import type { OutsideState, State } from '../types'
 import { isInstalled, isIOS } from '../device'
+import { CheckEmail } from './Email'
 import { Button, Card, copy, EmptyState, Field, JoinCode, ShareJoinCode } from '../ui'
 
 // ------------------------------------------------------------------------- installing
 
 /** An iPhone or iPad in the browser. The installed app does not share the browser's sign-in,
  * so whoever joins here would have to join again there. */
-const mustInstallFirst = () => isIOS() && !isInstalled()
+export const mustInstallFirst = () => isIOS() && !isInstalled()
 
 type InstallPrompt = Event & { prompt(): Promise<unknown> }
 
@@ -114,7 +115,7 @@ type Errors = Record<string, string>
 
 const FIELD_OF: Record<string, string> = {
   BAD_CODE: 'code', user_already_exists: 'email', email_exists: 'email',
-  email_address_invalid: 'email', weak_password: 'password'
+  email_address_invalid: 'email', email_address_not_authorized: 'email', weak_password: 'password'
 }
 
 const errorsFor = (code: string): Errors => ({ [FIELD_OF[code] ?? 'form']: messageFor(code) })
@@ -219,22 +220,12 @@ function Open({ done }: { done: Done }) {
   const account = useAccount()
   const [otherEmail, setOtherEmail] = useState(false)
   const signedIn = otherEmail ? null : account
+  // Waiting for the emailed link. The form stays in the page, hidden, so nothing typed is lost;
+  // the password is kept here in memory and nowhere else.
+  const [waiting, setWaiting] = useState<Record<string, string> | null>(null)
+  const sent = useRef('')
 
-  async function open({ home, name, email, password, pin, again }: Record<string, string>) {
-    const asks = email !== undefined
-    const wrong = failed([
-      ['home', filled(home), 'איך נקרא לבית?'],
-      ['name', filled(name), 'איך קוראים לך?'],
-      ['email', !asks || isEmail(email), 'צריך כתובת אימייל.'],
-      ['password', !asks || password.length >= 8, 'הסיסמה צריכה להיות באורך של לפחות 8 תווים.'],
-      ['pin', /^\d{4,6}$/.test(pin), 'הקוד הסודי הוא 4 עד 6 ספרות.'],
-      ['again', pin === again, 'שני הקודים לא זהים.']
-    ])
-    if (wrong) return wrong
-    // Asked again here: an earlier try may have signed up and then failed to create the home.
-    const current = await api.account()
-    if (asks && current?.toLowerCase() !== email.trim().toLowerCase()) await api.signUp(email.trim(), password)
-    setOtherEmail(false)
+  async function create({ home, name, pin }: Record<string, string>) {
     newHome.opening()
     try {
       await api.rpc('create_household', { p_name: home, p_owner_name: name, p_pin: pin })
@@ -248,29 +239,67 @@ function Open({ done }: { done: Done }) {
     await done()
   }
 
+  async function open(values: Record<string, string>) {
+    const { home, name, email, password, pin, again } = values
+    const asks = email !== undefined
+    const wrong = failed([
+      ['home', filled(home), 'איך נקרא לבית?'],
+      ['name', filled(name), 'איך קוראים לך?'],
+      ['email', !asks || isEmail(email), 'צריך כתובת אימייל.'],
+      ['password', !asks || password.length >= 8, 'הסיסמה צריכה להיות באורך של לפחות 8 תווים.'],
+      ['pin', /^\d{4,6}$/.test(pin), 'הקוד הסודי הוא 4 עד 6 ספרות.'],
+      ['again', pin === again, 'שני הקודים לא זהים.']
+    ])
+    if (wrong) return wrong
+    // Asked again here: an earlier try may have signed up and then failed to create the home.
+    const current = await api.account()
+    if (asks && current?.toLowerCase() !== email.trim().toLowerCase()) {
+      // The same again, after a look at the address: no second mail, of which there are few.
+      const mark = JSON.stringify([email.trim().toLowerCase(), password])
+      if (sent.current === mark || await api.signUp(email.trim(), password) === 'confirm') {
+        sent.current = mark
+        setWaiting(values)
+        return
+      }
+    }
+    setOtherEmail(false)
+    await create(values)
+  }
+
   return (
     <>
-      <h2>פותחים בית חדש</h2>
-      <Form submit="לפתוח את הבית" onSubmit={open}>
-        {errors => <>
-          <Field name="home" label="שם הבית" autocomplete="off" maxLength={30} hint="למשל: משפחת כהן" error={errors.home} />
-          <NameField error={errors.name} />
-          {signedIn
-            ? <p>
-                מחוברים בתור <bdi dir="ltr">{signedIn}</bdi>.{' '}
-                <button type="button" class="link" onClick={() => setOtherEmail(true)}>להשתמש באימייל אחר</button>
-              </p>
-            : <>
-                <EmailField error={errors.email} />
-                <Field name="password" label="סיסמה" type="password" autocomplete="new-password" dir="ltr"
-                  hint="לפחות 8 תווים" error={errors.password} />
-              </>}
-          <Field name="pin" label="קוד סודי להורים" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
-            hint="4 עד 6 ספרות, לאזור ההורים" error={errors.pin} />
-          <Field name="again" label="שוב את הקוד הסודי" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
-            error={errors.again} />
-        </>}
-      </Form>
+      {waiting && (
+        <CheckEmail email={waiting.email.trim()} justSent onBack={() => setWaiting(null)}
+          onContinue={async () => {
+            await api.signIn(waiting.email.trim(), waiting.password)
+            // The account may have opened its home already, from another phone.
+            if ((await api.rpc<State>('get_state')).me === null) await create(waiting)
+            else await done()
+          }} />
+      )}
+      <div hidden={waiting !== null}>
+        <h2>פותחים בית חדש</h2>
+        <Form submit="לפתוח את הבית" onSubmit={open}>
+          {errors => <>
+            <Field name="home" label="שם הבית" autocomplete="off" maxLength={30} hint="למשל: משפחת כהן" error={errors.home} />
+            <NameField error={errors.name} />
+            {signedIn
+              ? <p>
+                  מחוברים בתור <bdi dir="ltr">{signedIn}</bdi>.{' '}
+                  <button type="button" class="link" onClick={() => setOtherEmail(true)}>להשתמש באימייל אחר</button>
+                </p>
+              : <>
+                  <EmailField error={errors.email} />
+                  <Field name="password" label="סיסמה" type="password" autocomplete="new-password" dir="ltr"
+                    hint="לפחות 8 תווים" error={errors.password} />
+                </>}
+            <Field name="pin" label="קוד סודי להורים" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
+              hint="4 עד 6 ספרות, לאזור ההורים" error={errors.pin} />
+            <Field name="again" label="שוב את הקוד הסודי" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
+              error={errors.again} />
+          </>}
+        </Form>
+      </div>
     </>
   )
 }
@@ -296,26 +325,44 @@ function LoginCode({ done }: { done: Done }) {
 }
 
 function OwnerSignIn({ done, toOpen }: { done: Done; toOpen: () => void }) {
+  // Set for an account whose email is not confirmed yet.
+  const [waiting, setWaiting] = useState<{ email: string; password: string } | null>(null)
+
+  async function enter(email: string, password: string) {
+    await api.signIn(email, password)
+    // An account with no home: finish opening it.
+    if ((await api.rpc<State>('get_state')).me === null) toOpen()
+    else await done()
+  }
+
   async function signIn({ email, password }: Record<string, string>) {
     const wrong = failed([
       ['email', isEmail(email), 'צריך כתובת אימייל.'],
       ['password', password !== '', 'צריך סיסמה.']
     ])
     if (wrong) return wrong
-    await api.signIn(email.trim(), password)
-    // An account with no home: finish opening it.
-    if ((await api.rpc<State>('get_state')).me === null) toOpen()
-    else await done()
+    try {
+      await enter(email.trim(), password)
+    } catch (e) {
+      if (codeOf(e) !== 'email_not_confirmed') throw e
+      setWaiting({ email: email.trim(), password })
+    }
   }
   return (
     <>
-      <h2>כניסה להורה שפתח את הבית</h2>
-      <Form submit="כניסה" onSubmit={signIn}>
-        {errors => <>
-          <EmailField error={errors.email} />
-          <Field name="password" label="סיסמה" type="password" autocomplete="current-password" dir="ltr" error={errors.password} />
-        </>}
-      </Form>
+      {waiting && (
+        <CheckEmail email={waiting.email} justSent={false} onBack={() => setWaiting(null)}
+          onContinue={() => enter(waiting.email, waiting.password)} />
+      )}
+      <div hidden={waiting !== null}>
+        <h2>כניסה להורה שפתח את הבית</h2>
+        <Form submit="כניסה" onSubmit={signIn}>
+          {errors => <>
+            <EmailField error={errors.email} />
+            <Field name="password" label="סיסמה" type="password" autocomplete="current-password" dir="ltr" error={errors.password} />
+          </>}
+        </Form>
+      </div>
     </>
   )
 }

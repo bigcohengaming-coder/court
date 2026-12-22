@@ -4,6 +4,7 @@ import './styles.css'
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { configured } from './api'
+import { emailLink } from './email-link'
 import { messageFor } from './errors'
 import { useKeepPush } from './push'
 import { Board } from './screens/Board'
@@ -11,7 +12,8 @@ import { Champions } from './screens/Champions'
 import { waitingCount } from './parents/Approvals'
 import { Parents } from './screens/Parents'
 import { Prizes } from './screens/Prizes'
-import { newHome, NewHome, Welcome } from './screens/Welcome'
+import { EmailLanding } from './screens/Email'
+import { mustInstallFirst, newHome, NewHome, Welcome } from './screens/Welcome'
 import { useAppState } from './state'
 import { isActive, type ActiveState, type OutsideState } from './types'
 import { Button, CurrentToast, EmptyState, Toast } from './ui'
@@ -109,6 +111,23 @@ function Home() {
   )
 }
 
+/** The app, unless the page was opened by the link in the confirmation email. */
+function Root() {
+  const [link, setLink] = useState(emailLink)
+  if (!link) return <Home />
+  // To the owner's sign-in, or the home, if this browser is signed in to it already.
+  const here = () => {
+    history.replaceState({ view: 'owner' }, '')
+    setLink(null)
+  }
+  return (
+    <>
+      <header class="top"><h1>אלופי הבית</h1></header>
+      <main><EmailLanding link={link} onHere={mustInstallFirst() ? undefined : here} /></main>
+    </>
+  )
+}
+
 function Setup() {
   return (
     <main>
@@ -120,7 +139,7 @@ function Setup() {
   )
 }
 
-render(configured ? <Home /> : <Setup />, document.getElementById('app')!)
+render(configured ? <Root /> : <Setup />, document.getElementById('app')!)
 
 // Built apps only: in development it would serve old files.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

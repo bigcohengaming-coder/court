@@ -29,9 +29,10 @@ const MESSAGES = new Map(Object.entries({
   email_exists: ALREADY_REGISTERED,
   email_address_invalid: 'כתובת האימייל לא תקינה.',
   weak_password: 'הסיסמה חלשה מדי. כדאי סיסמה ארוכה יותר, שקשה לנחש.',
-  email_not_confirmed: 'צריך קודם לאשר את האימייל: לוחצים על הקישור שנשלח אליכם, ואז ״כניסה להורה שפתח את הבית״.',
+  email_not_confirmed: 'האימייל עוד לא אושר. לוחצים על הקישור שנשלח אליכם במייל, ואז ממשיכים כאן.',
+  email_address_not_authorized: 'אפשר לשלוח את מייל האישור רק לאימייל של חשבון ה-Supabase של הבית. צריך להשתמש בכתובת הזאת.',
   over_request_rate_limit: RATE_LIMITED,
-  over_email_send_rate_limit: RATE_LIMITED
+  over_email_send_rate_limit: 'נשלחו יותר מדי מיילים. אפשר לנסות שוב בעוד שעה בערך.'
 }))
 
 export const messageFor = (code: string): string => MESSAGES.get(code) ?? 'משהו השתבש. נסו שוב.'
