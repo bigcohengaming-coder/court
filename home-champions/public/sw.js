@@ -8,6 +8,21 @@ const CACHE = `hc-shell-${VERSION}`
 // Servers send "Vary: Origin", and the page asks for its scripts with one.
 const kept = async path => (await caches.open(CACHE)).match(path, { ignoreVary: true })
 
+// How long a kept file waits for the network.
+const PATIENCE = 3000
+
+/** The network's answer if it is good and quick, else the kept file, else whatever the network does. */
+async function networkFirst(request, path) {
+  const network = fetch(request)
+  const answer = await Promise.race([
+    network.catch(() => null),
+    new Promise(resolve => setTimeout(resolve, PATIENCE))
+  ])
+  // A redirect of a navigation arrives as "opaqueredirect", for the browser to follow.
+  if (answer && (answer.ok || answer.type === 'opaqueredirect')) return answer
+  return (await kept(path)) ?? network
+}
+
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)
     .then(cache => cache.addAll(SHELL.map(path => new Request(path, { cache: 'reload' }))))
@@ -25,13 +40,13 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== location.origin) return
 
+  // Network first. A page from the network is not kept: the cached one must match the cached files.
   if (request.mode === 'navigate') {
-    // Network first. The answer is not kept: the cached page must match the cached files.
-    event.respondWith(fetch(request).catch(async () => (await kept('/')) ?? Response.error()))
+    event.respondWith(networkFirst(request, '/'))
   } else if (SHELL.includes(url.pathname)) {
     // A file under /assets/ has its content's hash in its name, so it never changes.
     event.respondWith(url.pathname.startsWith('/assets/')
       ? kept(url.pathname).then(hit => hit ?? fetch(request))
-      : fetch(request).catch(async () => (await kept(url.pathname)) ?? Response.error()))
+      : networkFirst(request, url.pathname))
   }
 })

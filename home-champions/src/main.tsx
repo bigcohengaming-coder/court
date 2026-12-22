@@ -71,13 +71,15 @@ function Home() {
       <header class="top">
         <h1>{state && isActive(state) ? <bdi>{state.household.name}</bdi> : 'אלופי הבית'}</h1>
       </header>
-      {state && state.me !== null && stale && <p class="stale">{messageFor(error!)} מוצג המידע האחרון שנשמר.</p>}
+      {state && stale && (
+        <p class="stale">{messageFor(error!)}{state.me !== null && ' מוצג המידע האחרון שנשמר.'}</p>
+      )}
       {shown
         ? isActive(shown)
           ? shown.me.isOwner && newHome.pending()
             ? <main><NewHome code={shown.household.joinCode!} onDone={() => { newHome.done(); setCodeSeen(true) }} /></main>
             : <Tabs state={shown} act={act} />
-          : <main><Welcome state={shown} refresh={refresh} /></main>
+          : <main><Welcome state={shown} stale={stale} refresh={refresh} /></main>
         : <main>
             {error
               ? <EmptyState icon="📡" title={messageFor(error)}>

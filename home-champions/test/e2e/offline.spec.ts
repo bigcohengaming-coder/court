@@ -1,5 +1,5 @@
 // The built app, which is the only one with a service worker.
-import type { Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { build, preview } from 'vite'
@@ -39,6 +39,22 @@ test('the built app is installable and reopens offline', async ({ page, context 
     }
 
     await stop()
+
+    // The same address, gone bad: first it never answers, then it answers with an error.
+    let broken: 'hangs' | 'fails' = 'hangs'
+    const bad = createServer((_, res) => { if (broken === 'fails') res.writeHead(503).end('down') })
+    await new Promise<void>(resolve => bad.listen(5175, '127.0.0.1', resolve))
+    try {
+      for (const state of ['hangs', 'fails'] as const) {
+        broken = state
+        await page.goto(url + '?' + state, { timeout: 15_000 })
+        await expect(page.getByRole('button', { name: 'מצטרפים לבית' })).toBeVisible()
+      }
+    } finally {
+      bad.closeAllConnections()
+      await new Promise(resolve => bad.close(resolve))
+    }
+
     await context.setOffline(true)
     await page.goto(url + '?tab=board')
     await expect(page.getByRole('button', { name: 'מצטרפים לבית' })).toBeVisible()

@@ -139,6 +139,7 @@ test('a retry after a failed creation does not sign up again', async ({ page }) 
   await submitHome(page)
   await expect(page.getByRole('alert')).toHaveText(OFFLINE)
   await expect(page.getByLabel('שם הבית')).toHaveValue('משפחת כהן')
+  expect(await page.evaluate(() => localStorage.getItem('hc.showCode'))).toBeNull()
   await submitHome(page)
   await expect(page.getByTestId('join-code')).toBeVisible()
   expect(signUps).toBe(1)
@@ -187,11 +188,39 @@ test('a rejected request can be sent again', async ({ page, browser }) => {
   await askToJoin(child, code)
   await decide(page, 'נועה', false)
   await expect(child.getByRole('heading', { name: 'הבקשה לא אושרה' })).toBeVisible({ timeout: 15_000 })
+  await expect(child.getByRole('button', { name: 'פותחים בית חדש' })).toBeVisible()
   await child.getByRole('button', { name: 'לבקש שוב' }).click()
   await child.getByLabel('קוד ההצטרפות').fill(code.toLowerCase())
   await child.getByLabel('השם שלך').fill('נועה')
   await child.getByRole('button', { name: 'לבקש להצטרף' }).click()
   await expect(child.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
+})
+
+test('a connection lost right after joining is said, and mends by itself', async ({ page, browser }) => {
+  const code = await openHome(page)
+  const child = await newPhone(browser)
+  let joins = 0
+  await child.route('**/rpc/join_household', async route => {
+    joins++
+    const response = await route.fetch()
+    await child.route('**/rpc/get_state', r => r.abort('internetdisconnected'), { times: 1 })
+    await route.fulfill({ response })
+  })
+  await child.goto(`/?join=${code}`)
+  await child.getByLabel('השם שלך').fill('נועה')
+  await child.getByRole('button', { name: 'לבקש להצטרף' }).click()
+  await expect(child.getByRole('heading', { name: 'בעיית חיבור, מנסים שוב' })).toBeVisible()
+  await expect(child.getByRole('button', { name: 'מצטרפים לבית' })).toHaveCount(0)
+  await expect(child.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible({ timeout: 15_000 })
+  expect(joins).toBe(1)
+})
+
+test('focus moves to the heading of each new view', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'מצטרפים לבית' }).click()
+  await expect(page.getByRole('heading', { name: 'מצטרפים לבית' })).toBeFocused()
+  await page.getByRole('button', { name: 'חזרה' }).click()
+  await expect(page.getByRole('heading', { name: 'אלופי הבית' })).toBeFocused()
 })
 
 test('a wrong join code is marked on its field', async ({ page }) => {
@@ -266,6 +295,7 @@ test('an iPhone browser is asked to install first', async ({ browser }, { projec
   await page.goto('/?join=abcd2345')
   await expectInstallFirst(page)
   await expect(page.getByTestId('join-code')).toHaveText('ABCD2345')
+  await expect(page.getByText('אחרי שפותחים מהאייקון, מדביקים אותו שם.')).toBeVisible()
   await page.getByRole('button', { name: 'להעתיק את הקוד' }).click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('ABCD2345')
 

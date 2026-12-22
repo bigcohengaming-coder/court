@@ -43,7 +43,8 @@ export function createStore({ call, load, user, cache }: Deps) {
     listeners.forEach(f => f())
   }
 
-  async function refresh() {
+  /** True if what it loaded is now showing. */
+  async function refresh(): Promise<boolean> {
     const n = ++asked, by = owner
     let change: Partial<Snapshot>, fresh: State | undefined
     try {
@@ -53,10 +54,11 @@ export function createStore({ call, load, user, cache }: Deps) {
       change = { stale: true, error: codeOf(e) }
     }
     // A later request has already answered, or the user has changed, so this answer is old news.
-    if (n < answered) return
+    if (n < answered) return false
     answered = n
     if (fresh && by) cache.save({ user: by, state: fresh })
     set(change)
+    return fresh !== undefined
   }
 
   /** Forgets all that was loaded, and whatever is still on its way. */
@@ -164,8 +166,8 @@ export function useAppState() {
 
   const { state } = snapshot
   const syncKey = state && isActive(state) ? state.household.syncKey : null
-  // A pending member gets no broadcasts, so asks often to see the owner's answer.
-  const every = state?.me?.status === 'pending' ? 5_000 : 30_000
+  // Often while the last refresh failed, and for a pending member, who gets no broadcasts.
+  const every = snapshot.stale || state?.me?.status === 'pending' ? 5_000 : 30_000
 
   useEffect(() => {
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void store.refresh() }, every)

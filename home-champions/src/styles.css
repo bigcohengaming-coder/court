@@ -32,6 +32,8 @@ p { margin: 0 0 0.75rem; }
 button, input, select, textarea { font: inherit; color: inherit; }
 input, select, textarea { min-height: 44px; }
 :focus-visible { outline: 3px solid var(--gem); outline-offset: 2px; }
+/* Headings get the focus to be read out, not to be used. */
+h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 
 #app {
   max-width: 560px;

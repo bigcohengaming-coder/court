@@ -90,7 +90,7 @@ function InstallSteps() {
       </Card>
       {code && (
         <Card class="wide">
-          <p>כדאי להעתיק את קוד ההצטרפות: באפליקציה מהאייקון צריך להקליד אותו.</p>
+          <p>כדאי להעתיק את קוד ההצטרפות. אחרי שפותחים מהאייקון, מדביקים אותו שם.</p>
           <JoinCode code={code} />
           <Button onClick={() => { void copy(code).then(setCopied) }}>להעתיק את הקוד</Button>
           <p role="status">{copied === true ? 'הקוד הועתק' : copied === false ? 'לא הצלחנו להעתיק. רשמו את הקוד.' : ''}</p>
@@ -291,7 +291,10 @@ function Open({ done }: { done: Done }) {
       await api.rpc('create_household', { p_name: home, p_owner_name: name, p_pin: pin })
     } catch (e) {
       // It was created after all, and only the answer was lost: show it.
-      if (codeOf(e) !== 'BAD_STATE') throw e
+      if (codeOf(e) !== 'BAD_STATE') {
+        newHome.done()
+        throw e
+      }
     }
     await done()
   }
@@ -400,70 +403,115 @@ const OUTSIDE = {
   removed: { title: 'כבר לא מחוברים לבית', text: 'ההורה שפתח את הבית הסיר את החיבור. אם זו טעות, אפשר לבקש להצטרף שוב.' }
 }
 
-export function Welcome({ state, refresh }: { state: OutsideState; refresh: () => Promise<void> }) {
+/** Moves the focus to the screen's heading when the screen changes, for screen readers. */
+function useHeadingFocus(screen: string) {
+  const ref = useRef<HTMLDivElement>(null)
+  const before = useRef(screen)
+  useEffect(() => {
+    if (screen === before.current) return
+    before.current = screen
+    // The first screen has no heading of its own, only the app's name above it.
+    const heading = ref.current?.querySelector('h2') ?? document.querySelector('h1')
+    if (!heading) return
+    heading.tabIndex = -1
+    heading.focus()
+  }, [screen])
+  return ref
+}
+
+type WelcomeProps = {
+  state: OutsideState
+  /** The last refresh failed. */
+  stale: boolean
+  refresh: () => Promise<boolean>
+}
+
+export function Welcome({ state, stale, refresh }: WelcomeProps) {
   const { view, go, replace } = useView()
   const status = state.me?.status
-
-  if (status === 'pending') {
-    return (
-      <EmptyState icon="⏳" title="ממתין לאישור">
-        <p>ההורה שפתח את הבית צריך לאשר את הבקשה.</p>
-        <p>המסך יתחלף לבד ברגע שזה יקרה.</p>
-        <InstallButton />
-      </EmptyState>
-    )
-  }
-  if (mustInstallFirst()) return <InstallSteps />
+  // Set once the server has taken a request. Until a refresh succeeds, what shows is out of date.
+  const [sent, setSent] = useState(false)
+  useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
+  const screen = sent && stale ? 'waiting' : status === 'pending' ? 'pending' : view
+  const ref = useHeadingFocus(screen)
 
   const done = async () => {
     await refresh()
+    setSent(true)
     // The link's join code has done its job.
     replace('start', location.pathname)
   }
 
-  if (view !== 'start') {
-    return (
-      <>
-        <button type="button" class="link" onClick={() => replace('start')}>חזרה</button>
-        {view === 'join' && <Join done={done} />}
-        {view === 'open' && <Open done={done} />}
-        {view === 'code' && <LoginCode done={done} />}
-        {view === 'owner' && <OwnerSignIn done={done} toOpen={() => replace('open')} />}
-      </>
-    )
-  }
+  return <div ref={ref}>{content()}</div>
 
-  const links = (
-    <div class="links">
-      <button type="button" class="link" onClick={() => go('code')}>יש לי קוד כניסה לטלפון חדש</button>
-      <button type="button" class="link" onClick={() => go('owner')}>כניסה להורה שפתח את הבית</button>
-    </div>
-  )
-
-  if (status) {
-    return (
-      <>
-        <EmptyState icon="🏠" title={OUTSIDE[status].title}>
-          <p>{OUTSIDE[status].text}</p>
-          <Button onClick={() => go('join')}>לבקש שוב</Button>
+  function content() {
+    if (screen === 'waiting') {
+      return (
+        <EmptyState icon="📡" title="בעיית חיבור, מנסים שוב">
+          <p>הפרטים נקלטו, אין צורך לשלוח אותם שוב.</p>
+          <p>המסך יתחלף לבד כשהחיבור יחזור.</p>
+          <Button onClick={() => { void refresh() }}>לנסות עכשיו</Button>
         </EmptyState>
+      )
+    }
+    if (status === 'pending') {
+      return (
+        <EmptyState icon="⏳" title="ממתין לאישור">
+          <p>ההורה שפתח את הבית צריך לאשר את הבקשה.</p>
+          <p>המסך יתחלף לבד ברגע שזה יקרה.</p>
+          <InstallButton />
+        </EmptyState>
+      )
+    }
+    if (mustInstallFirst()) return <InstallSteps />
+
+    if (view !== 'start') {
+      return (
+        <>
+          <button type="button" class="link" onClick={() => replace('start')}>חזרה</button>
+          {view === 'join' && <Join done={done} />}
+          {view === 'open' && <Open done={done} />}
+          {view === 'code' && <LoginCode done={done} />}
+          {view === 'owner' && <OwnerSignIn done={done} toOpen={() => replace('open')} />}
+        </>
+      )
+    }
+
+    const links = (
+      <div class="links">
+        <button type="button" class="link" onClick={() => go('code')}>יש לי קוד כניסה לטלפון חדש</button>
+        <button type="button" class="link" onClick={() => go('owner')}>כניסה להורה שפתח את הבית</button>
+      </div>
+    )
+
+    if (status) {
+      return (
+        <>
+          <EmptyState icon="🏠" title={OUTSIDE[status].title}>
+            <p>{OUTSIDE[status].text}</p>
+            <div class="stack">
+              <Button onClick={() => go('join')}>לבקש שוב</Button>
+              <Button variant="plain" onClick={() => go('open')}>פותחים בית חדש</Button>
+            </div>
+          </EmptyState>
+          {links}
+        </>
+      )
+    }
+
+    return (
+      <>
+        <div class="intro">
+          <img src="/icons/icon.svg" alt="" />
+          <p>מטלות הבית במקום אחד: לוקחים, מסיימים, אוספים מטבעות ומקבלים פרסים.</p>
+        </div>
+        <div class="stack">
+          <Button onClick={() => go('join')}>מצטרפים לבית</Button>
+          <Button variant="plain" onClick={() => go('open')}>פותחים בית חדש</Button>
+          <InstallButton />
+        </div>
         {links}
       </>
     )
   }
-
-  return (
-    <>
-      <div class="intro">
-        <img src="/icons/icon.svg" alt="" />
-        <p>מטלות הבית במקום אחד: לוקחים, מסיימים, אוספים מטבעות ומקבלים פרסים.</p>
-      </div>
-      <div class="stack">
-        <Button onClick={() => go('join')}>מצטרפים לבית</Button>
-        <Button variant="plain" onClick={() => go('open')}>פותחים בית חדש</Button>
-        <InstallButton />
-      </div>
-      {links}
-    </>
-  )
 }
