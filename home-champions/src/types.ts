@@ -86,4 +86,5 @@ export const isActive = (s: State): s is ActiveState => s.me?.status === 'active
 
 /** BUSY: an identical call was still running, so this one was dropped. */
 export type ActResult = { ok: true; value: unknown } | { ok: false; code: string }
-export type Act = (name: string, args?: Record<string, unknown>) => Promise<ActResult>
+/** quiet: no toast on failure, for a form that says what went wrong itself. */
+export type Act = (name: string, args?: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<ActResult>

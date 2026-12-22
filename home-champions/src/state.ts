@@ -80,7 +80,7 @@ export function createStore({ call, load, user, cache }: Deps) {
 
   const toast = (text: string) => set({ toast: { id: ++toasts, text } })
 
-  async function act(name: string, args: Record<string, unknown> = {}): Promise<ActResult> {
+  async function act(name: string, args: Record<string, unknown> = {}, { quiet = false } = {}): Promise<ActResult> {
     const key = sameCall(name, args)
     if (running.has(key)) return { ok: false, code: 'BUSY' }
     running.add(key)
@@ -93,7 +93,7 @@ export function createStore({ call, load, user, cache }: Deps) {
       } catch (e) {
         result = { ok: false, code: codeOf(e) }
       }
-      if (!result.ok) toast(messageFor(result.code))
+      if (!result.ok && !quiet) toast(messageFor(result.code))
       await refresh()
       return result
     } finally {

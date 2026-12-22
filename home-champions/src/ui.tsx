@@ -1,5 +1,5 @@
 // The small pieces every screen is made of. Their looks are in styles.css.
-import { createContext, type ButtonHTMLAttributes, type ComponentChildren } from 'preact'
+import { createContext, type ButtonHTMLAttributes, type ComponentChildren, type InputHTMLAttributes } from 'preact'
 import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
 import type { ActResult, ActiveState, Member } from './types'
 
@@ -167,6 +167,99 @@ export function EmptyState({ icon, title, children }: { icon: string; title: str
       <div class="empty-icon" aria-hidden="true">{icon}</div>
       <h2>{title}</h2>
       {children}
+    </div>
+  )
+}
+
+export async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const JoinCode = ({ code }: { code: string }) =>
+  <p class="join-code" dir="ltr" data-testid="join-code">{code}</p>
+
+/** The join code, large, with a button that sends it: by the share sheet, else by copying. */
+export function ShareJoinCode({ code }: { code: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const message = `הצטרפו לבית שלנו באפליקציה ״אלופי הבית״:\n${location.origin}/?join=${code}\nקוד ההצטרפות: ${code}`
+
+  async function share() {
+    if (navigator.share) {
+      try {
+        return await navigator.share({ title: 'אלופי הבית', text: message })
+      } catch (e) {
+        // Closing the share sheet is not a failure.
+        if ((e as Error).name === 'AbortError') return
+      }
+    }
+    setCopied(await copy(message))
+  }
+
+  return (
+    <>
+      <JoinCode code={code} />
+      <Button onClick={() => { void share() }}>לשתף את הקוד</Button>
+      <p role="status">{copied === true ? 'ההודעה הועתקה' : copied === false ? 'לא הצלחנו להעתיק. אפשר להעתיק מכאן:' : ''}</p>
+      {copied === false && <textarea class="message" readOnly aria-label="הודעה לשליחה" value={message} />}
+    </>
+  )
+}
+
+type FieldProps = InputHTMLAttributes & { label: string; hint?: string; error?: string }
+
+export function Field({ label, hint, error, ...input }: FieldProps) {
+  const id = useId()
+  const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ')
+  return (
+    <div class="field">
+      <label for={id}>{label}</label>
+      <input {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy || undefined} />
+      {hint && <p class="hint" id={`${id}-hint`}>{hint}</p>}
+      {error && <p class="error" id={`${id}-error`}>{error}</p>}
+    </div>
+  )
+}
+
+type IconPickerProps = { icons: string[]; value: string; onChange: (icon: string) => void; error?: string }
+
+/** A grid of emojis to tap, and a box for any other. */
+export function IconPicker({ icons, value, onChange, error }: IconPickerProps) {
+  return (
+    <fieldset class="field">
+      <legend>אייקון</legend>
+      <div class="icons">
+        {icons.map(icon => (
+          <button key={icon} type="button" aria-pressed={value === icon} onClick={() => onChange(icon)}>{icon}</button>
+        ))}
+      </div>
+      <Field label="או אימוג'י אחר" value={icons.includes(value) ? '' : value} maxLength={16} autocomplete="off"
+        onInput={e => onChange(e.currentTarget.value.trim())} error={error} />
+    </fieldset>
+  )
+}
+
+export type Starter = { name: string; icon: string; detail: string; add: () => void }
+
+/** Examples to add with one tap, for a home that is just starting. */
+export function Starters({ items }: { items: Starter[] }) {
+  if (!items.length) return null
+  return (
+    <div class="starters">
+      <p class="quiet">אפשר להתחיל מדוגמאות, ולשנות אחר כך:</p>
+      <ul class="rows">
+        {items.map(s => (
+          <li key={s.name}>
+            <span aria-hidden="true">{s.icon}</span>
+            <span class="grow"><bdi>{s.name}</bdi><small>{s.detail}</small></span>
+            <Button variant="plain" aria-label={`להוסיף: ${s.name}`} onClick={s.add}>להוסיף</Button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

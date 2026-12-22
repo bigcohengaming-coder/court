@@ -1,23 +1,17 @@
 // Everything before a home: installing, opening one, joining one, and getting back in.
-import type { ComponentChildren, InputHTMLAttributes } from 'preact'
-import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import type { ComponentChildren } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import { codeOf, messageFor } from '../errors'
 import type { OutsideState, State } from '../types'
-import { Button, Card, EmptyState } from '../ui'
+import { isInstalled, isIOS } from '../device'
+import { Button, Card, copy, EmptyState, Field, JoinCode, ShareJoinCode } from '../ui'
 
 // ------------------------------------------------------------------------- installing
 
 /** An iPhone or iPad in the browser. The installed app does not share the browser's sign-in,
  * so whoever joins here would have to join again there. */
-function mustInstallFirst() {
-  const { userAgent, maxTouchPoints } = navigator
-  // An iPad says it is a Mac, but Macs have no touch screen.
-  const ios = /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
-  const installed = matchMedia('(display-mode: standalone)').matches ||
-    (navigator as { standalone?: boolean }).standalone === true
-  return ios && !installed
-}
+const mustInstallFirst = () => isIOS() && !isInstalled()
 
 type InstallPrompt = Event & { prompt(): Promise<unknown> }
 
@@ -53,18 +47,6 @@ function InstallButton() {
 }
 
 const linkCode = () => new URLSearchParams(location.search).get('join')?.trim().toUpperCase() ?? ''
-
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    return false
-  }
-}
-
-const JoinCode = ({ code }: { code: string }) =>
-  <p class="join-code" dir="ltr" data-testid="join-code">{code}</p>
 
 const ShareIcon = () => (
   <svg class="share-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -112,30 +94,12 @@ export const newHome = {
 }
 
 export function NewHome({ code, onDone }: { code: string; onDone: () => void }) {
-  const [copied, setCopied] = useState<boolean | null>(null)
-  const message = `הצטרפו לבית שלנו באפליקציה ״אלופי הבית״:\n${location.origin}/?join=${code}\nקוד ההצטרפות: ${code}`
-
-  async function share() {
-    if (navigator.share) {
-      try {
-        return await navigator.share({ title: 'אלופי הבית', text: message })
-      } catch (e) {
-        // Closing the share sheet is not a failure.
-        if ((e as Error).name === 'AbortError') return
-      }
-    }
-    setCopied(await copy(message))
-  }
-
   return (
     <>
       <h2>הבית מוכן!</h2>
       <Card class="wide">
-        <p>זה קוד ההצטרפות. שולחים אותו לבני הבית, ואז מאשרים כל אחד.</p>
-        <JoinCode code={code} />
-        <Button onClick={() => { void share() }}>לשתף את הקוד</Button>
-        <p role="status">{copied === true ? 'ההודעה הועתקה' : copied === false ? 'לא הצלחנו להעתיק. אפשר להעתיק מכאן:' : ''}</p>
-        {copied === false && <textarea class="message" readOnly aria-label="הודעה לשליחה" value={message} />}
+        <p>זה קוד ההצטרפות. שולחים אותו לבני הבית, ואז מאשרים את הבקשות.</p>
+        <ShareJoinCode code={code} />
       </Card>
       <p>הקוד יחכה לכם גם באזור ההורים.</p>
       <div class="stack"><Button variant="plain" onClick={onDone}>ממשיכים</Button></div>
@@ -189,21 +153,6 @@ function Form({ submit, onSubmit, children }: FormProps) {
       {errors.form && <p class="error" role="alert">{errors.form}</p>}
       <Button type="submit" disabled={busy}>{busy ? 'רק רגע...' : submit}</Button>
     </form>
-  )
-}
-
-type FieldProps = InputHTMLAttributes & { name: string; label: string; hint?: string; error?: string }
-
-function Field({ label, hint, error, ...input }: FieldProps) {
-  const id = useId()
-  const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ')
-  return (
-    <div class="field">
-      <label for={id}>{label}</label>
-      <input {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy || undefined} />
-      {hint && <p class="hint" id={`${id}-hint`}>{hint}</p>}
-      {error && <p class="error" id={`${id}-error`}>{error}</p>}
-    </div>
   )
 }
 

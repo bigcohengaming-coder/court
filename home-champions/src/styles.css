@@ -158,7 +158,7 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 
 .field { margin-block-end: 16px; }
 .field label { display: block; font-weight: 600; margin-block-end: 4px; }
-.field input {
+.field input, .field textarea {
   width: 100%;
   padding: 8px 12px;
   background: var(--card);
@@ -272,8 +272,74 @@ progress.gem::-moz-progress-bar { background: var(--gem); }
 }
 .place-1 { background: var(--coin); }
 .switch { display: flex; gap: 8px; margin-block-end: 12px; }
-.switch > .button { flex: 1; padding-inline: 8px; }
+.switch > .button { flex: 1; min-width: 0; padding-inline: 8px; }
 .switch > [aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+/* The parents' area. */
+.tabs a { position: relative; }
+.badge {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: calc(50% + 11px);
+  min-width: 1.5rem;
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font: 600 0.9rem/1.5rem var(--heading);
+  text-align: center;
+}
+.lock { display: flex; justify-content: flex-end; margin-block-end: 8px; }
+.wide { margin-block-end: 12px; }
+.rows li > .button { flex: none; padding-inline: 12px; }
+.starters { margin-block-end: 12px; }
+.card > h3 { margin-block-end: 8px; }
+/* Short words, side by side even on the narrowest phone. */
+.actions.compact > .button { flex-basis: 5rem; }
+.field .field { margin-block-end: 0; }
+
+fieldset { border: 0; margin-inline: 0; padding: 0; min-width: 0; }
+legend { font-weight: 600; margin-block-end: 4px; padding: 0; }
+.icons, .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 2px; margin-block-end: 8px; }
+.icons button, .days button, .chips button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  background: var(--card);
+  border: 2px solid var(--line);
+  border-radius: var(--radius-button);
+  cursor: pointer;
+}
+.icons button { font-size: 1.5rem; }
+.icons button[aria-pressed='true'] { border-color: var(--go); background: var(--bg); }
+.days button[aria-pressed='true'], .chips button[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-block: -8px 16px; }
+.chips button { padding-inline: 14px; }
+.pair { display: flex; gap: 12px; }
+.pair > .field { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+
+.undo-bar {
+  position: fixed;
+  inset-inline: 16px;
+  inset-block-end: calc(var(--tabs-height) + env(safe-area-inset-bottom) + 12px);
+  max-width: 528px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+  padding-inline: 16px 8px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: var(--radius-button);
+}
+.undo-bar > span { min-width: 0; }
+.undo-bar > .button { flex: none; color: var(--ink); }
+
+@media (max-width: 420px) {
+  .dialog { width: calc(100% - 16px); max-width: none; padding: 16px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }

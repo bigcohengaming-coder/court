@@ -7,6 +7,7 @@ import { configured } from './api'
 import { messageFor } from './errors'
 import { Board } from './screens/Board'
 import { Champions } from './screens/Champions'
+import { waitingCount } from './parents/Approvals'
 import { Parents } from './screens/Parents'
 import { Prizes } from './screens/Prizes'
 import { newHome, NewHome, Welcome } from './screens/Welcome'
@@ -42,6 +43,8 @@ function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAp
   const [tab, go] = useTab()
   const tabs = TABS.filter(t => t.id !== 'parents' || state.me.role === 'parent')
   const current = tabs.find(t => t.id === tab) ?? tabs[0]
+  // Shows with the area locked too, so that a parent knows there is a reason to open it.
+  const waiting = state.me.role === 'parent' ? waitingCount(state) : 0
   return (
     <>
       <main><current.Screen state={state} act={act} /></main>
@@ -51,6 +54,9 @@ function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAp
             onClick={e => { e.preventDefault(); go(t.id) }}>
             <span aria-hidden="true">{t.icon}</span>
             {t.label}
+            {t.id === 'parents' && waiting > 0 && (
+              <span class="badge"><bdi>{waiting}</bdi><span class="sr-only"> מחכים לכם</span></span>
+            )}
           </a>
         ))}
       </nav>
