@@ -2,16 +2,16 @@ import '@fontsource-variable/fredoka'
 import '@fontsource-variable/rubik'
 import './styles.css'
 import { render } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { configured } from './api'
 import { messageFor } from './errors'
 import { Board } from './screens/Board'
 import { Champions } from './screens/Champions'
 import { Parents } from './screens/Parents'
 import { Prizes } from './screens/Prizes'
-import { Welcome } from './screens/Welcome'
+import { newHome, NewHome, Welcome } from './screens/Welcome'
 import { useAppState } from './state'
-import { isActive, type ActiveState } from './types'
+import { isActive, type ActiveState, type OutsideState } from './types'
 import { Button, CurrentToast, EmptyState, Toast } from './ui'
 
 // The ids are what notification links put in ?tab= (supabase/functions/send-push/payload.ts).
@@ -60,16 +60,24 @@ function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAp
 
 function Home() {
   const { state, stale, error, toast, refresh, act, dismissToast } = useAppState()
+  // Signing in forgets the state for a moment. The welcome screen stays up meanwhile,
+  // so that a form keeps what was typed in it.
+  const outside = useRef<OutsideState | null>(null)
+  if (state) outside.current = isActive(state) ? null : state
+  const shown = state ?? outside.current
+  const [, setCodeSeen] = useState(false)
   return (
     <CurrentToast.Provider value={toast}>
       <header class="top">
         <h1>{state && isActive(state) ? <bdi>{state.household.name}</bdi> : 'אלופי הבית'}</h1>
       </header>
-      {state && stale && <p class="stale">{messageFor(error!)} מוצג המידע האחרון שנשמר.</p>}
-      {state
-        ? isActive(state)
-          ? <Tabs state={state} act={act} />
-          : <main><Welcome state={state} act={act} /></main>
+      {state && state.me !== null && stale && <p class="stale">{messageFor(error!)} מוצג המידע האחרון שנשמר.</p>}
+      {shown
+        ? isActive(shown)
+          ? shown.me.isOwner && newHome.pending()
+            ? <main><NewHome code={shown.household.joinCode!} onDone={() => { newHome.done(); setCodeSeen(true) }} /></main>
+            : <Tabs state={shown} act={act} />
+          : <main><Welcome state={shown} refresh={refresh} /></main>
         : <main>
             {error
               ? <EmptyState icon="📡" title={messageFor(error)}>
@@ -94,3 +102,8 @@ function Setup() {
 }
 
 render(configured ? <Home /> : <Setup />, document.getElementById('app')!)
+
+// Built apps only: in development it would serve old files.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it */ })
+}

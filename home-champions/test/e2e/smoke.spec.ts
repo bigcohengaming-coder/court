@@ -6,7 +6,7 @@ test('the app loads in Hebrew, right to left, with no console errors', async ({ 
   page.on('pageerror', e => errors.push(e.message))
 
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'ברוכים הבאים' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'אלופי הבית' })).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('lang', 'he')
   await expect(page.locator('html')).toHaveCSS('direction', 'rtl')
   expect(errors).toEqual([])

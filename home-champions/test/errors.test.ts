@@ -25,6 +25,15 @@ describe('messageFor', () => {
   })
 })
 
+describe('sign-in failures', () => {
+  it.each(['invalid_credentials', 'user_already_exists', 'email_exists', 'email_address_invalid', 'weak_password',
+    'email_not_confirmed', 'over_request_rate_limit', 'over_email_send_rate_limit'])(
+    '%s has its own Hebrew message', code => {
+      expect(messageFor(code)).not.toBe(messageFor('UNKNOWN'))
+      expect(messageFor(code)).toMatch(/[א-ת]/)
+    })
+})
+
 describe('toAppError', () => {
   it('keeps the codes the database raises', () => {
     expect(toAppError('TASK_TAKEN').code).toBe('TASK_TAKEN')

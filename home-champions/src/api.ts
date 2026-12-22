@@ -8,6 +8,8 @@ export type Api = {
   userId(): Promise<string | null>
   /** The signed-in user as this phone remembers it: at once, offline too, without checking. */
   storedUserId(): string | null
+  /** The email of the signed-in account; null when signed out or anonymous. */
+  account(): Promise<string | null>
   /** Keeps the current session if there is one: a new user would lose the membership. */
   signInAnonymously(): Promise<void>
   signUp(email: string, password: string): Promise<void>
@@ -61,10 +63,19 @@ function supabaseApi(): Api {
     },
     userId,
     storedUserId,
+    async account() {
+      const user = (await client().auth.getSession()).data.session?.user
+      return user && !user.is_anonymous ? user.email ?? null : null
+    },
     async signInAnonymously() {
       if (!(await userId())) done(await client().auth.signInAnonymously())
     },
-    signUp: async (email, password) => done(await client().auth.signUp({ email, password })),
+    async signUp(email, password) {
+      const { data, error } = await client().auth.signUp({ email, password })
+      done({ error })
+      // A project that confirms emails gives no session until the link is clicked.
+      if (!data.session) throw new AppError('email_not_confirmed')
+    },
     signIn: async (email, password) => done(await client().auth.signInWithPassword({ email, password })),
     onAuthChange(cb) {
       // Not the event's session: that is also null when an expired one cannot be renewed offline.
@@ -84,9 +95,9 @@ function supabaseApi(): Api {
 function devApi(base: string): Api {
   const STORE = 'hc.devUser'
   const listeners = new Set<(userId: string | null) => void>()
-  const user = (): { id: string; anon: boolean } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
-  const become = (id: string, anon: boolean) => {
-    localStorage.setItem(STORE, JSON.stringify({ id, anon }))
+  const user = (): { id: string; anon: boolean; email?: string } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
+  const become = (id: string, anon: boolean, email?: string) => {
+    localStorage.setItem(STORE, JSON.stringify({ id, anon, email }))
     listeners.forEach(cb => cb(id))
   }
 
@@ -107,7 +118,7 @@ function devApi(base: string): Api {
 
   const email = (action: 'signUp' | 'signIn') => async (email: string, password: string) => {
     const { userId } = await post<{ userId: string }>('/auth', { action, email, password })
-    become(userId, false)
+    become(userId, false, email)
   }
 
   return {
@@ -117,6 +128,7 @@ function devApi(base: string): Api {
     },
     userId: async () => user()?.id ?? null,
     storedUserId: () => user()?.id ?? null,
+    account: async () => user()?.email ?? null,
     async signInAnonymously() {
       if (!user()) become(crypto.randomUUID(), true)
     },

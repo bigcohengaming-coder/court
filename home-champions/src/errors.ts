@@ -8,6 +8,9 @@ export class AppError extends Error {
   }
 }
 
+const ALREADY_REGISTERED = 'כבר יש חשבון עם האימייל הזה. אפשר לחזור ולבחור ״כניסה להורה שפתח את הבית״.'
+const RATE_LIMITED = 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.'
+
 const MESSAGES = new Map(Object.entries({
   NOT_ALLOWED: 'אין לך הרשאה לפעולה הזאת.',
   NOT_ENOUGH_COINS: 'אין מספיק מטבעות.',
@@ -19,7 +22,16 @@ const MESSAGES = new Map(Object.entries({
   BAD_CODE: 'הקוד לא נכון או שפג תוקפו.',
   TOO_MANY: 'יותר מדי ניסיונות. נסו שוב בעוד שעה.',
   BAD_PIN: 'הקוד הסודי לא נכון.',
-  BLOCKED: 'יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.'
+  BLOCKED: 'יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.',
+  // Sign-in failures, under Supabase's own codes.
+  invalid_credentials: 'האימייל או הסיסמה לא נכונים.',
+  user_already_exists: ALREADY_REGISTERED,
+  email_exists: ALREADY_REGISTERED,
+  email_address_invalid: 'כתובת האימייל לא תקינה.',
+  weak_password: 'הסיסמה חלשה מדי. כדאי סיסמה ארוכה יותר, שקשה לנחש.',
+  email_not_confirmed: 'צריך קודם לאשר את האימייל: לוחצים על הקישור שנשלח אליכם, ואז ״כניסה להורה שפתח את הבית״.',
+  over_request_rate_limit: RATE_LIMITED,
+  over_email_send_rate_limit: RATE_LIMITED
 }))
 
 export const messageFor = (code: string): string => MESSAGES.get(code) ?? 'משהו השתבש. נסו שוב.'

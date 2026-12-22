@@ -139,6 +139,54 @@ input, select, textarea { min-height: 44px; }
   white-space: nowrap;
 }
 
+.intro { text-align: center; padding-block: 24px 8px; }
+.intro p { font-size: 1.15rem; }
+.intro img { width: 112px; height: 112px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.links { display: flex; flex-direction: column; align-items: center; margin-block-start: 24px; }
+.link {
+  min-height: 44px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.field { margin-block-end: 16px; }
+.field label { display: block; font-weight: 600; margin-block-end: 4px; }
+.field input {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--card);
+  border: 2px solid var(--muted);
+  border-radius: var(--radius-button);
+}
+.field input[aria-invalid='true'] { border-color: var(--danger); }
+.hint, .error { margin-block: 4px 0; font-size: 1rem; }
+.hint { color: var(--muted); }
+.error { color: var(--danger); font-weight: 600; }
+form .error[role='alert'] { margin-block-end: 12px; }
+form > .button, .wide > .button { width: 100%; }
+
+.join-code {
+  font: 600 clamp(2rem, 11vw, 2.75rem)/1.2 var(--heading);
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: all;
+}
+.steps { margin-block-start: 0; padding-inline-start: 1.4rem; }
+.steps li { margin-block-end: 12px; }
+.share-icon { width: 1.3em; height: 1.3em; vertical-align: -0.25em; }
+.message {
+  width: 100%;
+  min-height: 7em;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- A trophy at home. The drawing stays inside the middle 80%, which a maskable icon must. -->
+  <rect width="512" height="512" rx="112" fill="#0B7A4B"/>
+  <path d="M256 96 420 236H384V392Q384 408 368 408H144Q128 408 128 392V236H92Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="16" stroke-linejoin="round"/>
+  <g stroke="#14323A" stroke-width="12" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M200 232H170Q170 286 214 288M312 232H342Q342 286 298 288" fill="none"/>
+    <path d="M242 316H270V352H242Z" fill="#FFC02E"/>
+    <path d="M198 214H314V256C314 296 288 322 256 322S198 296 198 256Z" fill="#FFC02E"/>
+    <path d="M212 352H300V380H212Z" fill="#FFC02E"/>
+  </g>
+</svg>

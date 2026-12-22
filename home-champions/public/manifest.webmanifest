@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "אלופי הבית",
+  "short_name": "אלופי הבית",
+  "description": "מטלות הבית במקום אחד, עם מטבעות, פרסים ותארים",
+  "lang": "he",
+  "dir": "rtl",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "theme_color": "#EAF5F0",
+  "background_color": "#EAF5F0",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
