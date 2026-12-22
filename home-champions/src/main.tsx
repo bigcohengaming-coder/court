@@ -17,6 +17,7 @@ import { mustInstallFirst, newHome, NewHome, Welcome } from './screens/Welcome'
 import { useAppState } from './state'
 import { isActive, type ActiveState, type OutsideState } from './types'
 import { Button, CurrentToast, EmptyState, Toast } from './ui'
+import { keepUpToDate } from './update'
 
 // The ids are what notification links put in ?tab= (supabase/functions/send-push/payload.ts).
 const TABS = [
@@ -143,5 +144,6 @@ render(configured ? <Root /> : <Setup />, document.getElementById('app')!)
 
 // Built apps only: in development it would serve old files.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  keepUpToDate(navigator.serviceWorker, document, () => location.reload())
   navigator.serviceWorker.register('/sw.js').catch(() => { /* the app works without it */ })
 }
