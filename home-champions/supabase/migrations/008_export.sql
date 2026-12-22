@@ -11,7 +11,6 @@ begin
       'household', jsonb_build_object('name', h.name,
         'remindOpenAt', to_char(h.remind_open_at, 'HH24:MI'),
         'remindMineAt', to_char(h.remind_mine_at, 'HH24:MI')),
-      -- Listed by name, so that a column added later is not exported by accident.
       -- Every column by name, so that one added later is not exported by accident.
       'members', coalesce((select jsonb_agg(jsonb_build_object(
           'id', x.id,
@@ -19,7 +18,7 @@ begin
           'role', x.role,
           'gender', x.gender,
           'status', x.status) order by x.created_at)
-        from public.members x where x.household_id = home and x.status in ('active', 'removed')), '[]'::jsonb),
+        from public.members x where x.household_id = home and x.role is not null and x.status in ('active', 'removed')), '[]'::jsonb),
       'chores', coalesce((select jsonb_agg(jsonb_build_object(
           'id', x.id,
           'name', x.name,

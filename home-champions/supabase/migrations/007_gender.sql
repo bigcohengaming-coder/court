@@ -69,7 +69,8 @@ select app.expose(f) from unnest(array['decide_member', 'set_member_role']) f;
 
 ---------------------------------------------------------------------------- state
 
--- As in 002, except that each member also has a gender, and `me` the seconds the parent area stays open.
+-- As in 002, except that each member also has a gender, and `me` the seconds the parent area stays
+-- open, and that the owner also sees who was removed, to be able to bring them back.
 create or replace function public.get_state() returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   m public.members := app.me();
@@ -106,7 +107,9 @@ begin
         'id', x.id, 'name', x.name, 'role', x.role, 'gender', x.gender, 'status', x.status,
         'isOwner', x.id = h.owner_member_id) order by x.created_at)
       from public.members x
-      where x.household_id = h.id and (x.status = 'active' or (is_owner and x.status = 'pending')))
+      where x.household_id = h.id and (x.status = 'active' or (is_owner
+        -- Someone removed before being let in has no role, and is not one of these.
+        and (x.status = 'pending' or (x.status = 'removed' and x.role is not null)))))
   ) || app.state_extra(m);
 end $$;
 

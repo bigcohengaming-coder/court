@@ -1,6 +1,6 @@
 -- Chores, the tasks they spawn, and the coin ledger.
 --
--- A task copies its chore's details, so editing a chore never changes a task already on the board.
+-- A task copies its chore's details. Editing a chore changes its task only while nobody has taken it.
 -- A balance is always the sum of the ledger.
 
 create table public.chores (
@@ -15,7 +15,9 @@ create table public.chores (
   recurrence text not null check (recurrence in ('once', 'daily', 'weekdays')),
   weekdays int[] not null default '{}',  -- 0 is Sunday
   archived boolean not null default false,
-  once_since timestamptz not null default '-infinity'  -- when a recurring chore last became 'once'
+  once_since timestamptz not null default '-infinity',  -- when a recurring chore last became 'once'
+  request_id uuid,  -- the phone's, so that a creation sent twice makes one chore
+  unique (household_id, request_id)
 );
 create index chores_by_household on public.chores (household_id);
 
@@ -178,9 +180,22 @@ begin
   return n::int;
 end $$;
 
+-- An id, or null if there is none.
+create function app.json_uuid(v jsonb) returns uuid language plpgsql immutable set search_path = '' as $$
+begin
+  if coalesce(jsonb_typeof(v), 'null') = 'null' then
+    return null;
+  end if;
+  if jsonb_typeof(v) <> 'string' or v #>> '{}' !~* '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$' then
+    raise exception 'BAD_INPUT';
+  end if;
+  return (v #>> '{}')::uuid;
+end $$;
+
 ---------------------------------------------------------------------------- the parents' chores
 
--- Creates a chore, or replaces one when p has an id.
+-- Creates a chore, or replaces one when p has an id. A creation whose answer was lost is sent
+-- again with the same requestId. It then replaces the chore it made the first time.
 create function public.save_chore(p jsonb) returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   m public.members := app.require_parent();
@@ -220,17 +235,24 @@ begin
     end if;
   end if;
 
-  if coalesce(jsonb_typeof(p -> 'id'), 'null') = 'null' then
+  c.id := app.json_uuid(p -> 'id');
+  if c.id is null then
+    c.request_id := app.json_uuid(p -> 'requestId');
+    -- Parent actions take turns, so a repeat finds what the first one made.
+    select x.id, x.archived into c.id, was_archived from public.chores x
+    where x.household_id = m.household_id and x.request_id = c.request_id;
+    if was_archived then
+      return c.id;
+    end if;
+  end if;
+
+  if c.id is null then
     insert into public.chores (household_id, name, icon, category, personal_value, group_value,
-      buyout_price, recurrence, weekdays)
+      buyout_price, recurrence, weekdays, request_id)
     values (m.household_id, c.name, c.icon, c.category, c.personal_value, c.group_value,
-      c.buyout_price, c.recurrence, c.weekdays)
+      c.buyout_price, c.recurrence, c.weekdays, c.request_id)
     returning id into c.id;
   else
-    if coalesce(p ->> 'id' !~* '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$', true) then
-      raise exception 'BAD_INPUT';
-    end if;
-    c.id := (p ->> 'id')::uuid;
     select x.archived into was_archived from public.chores x
     where x.id = c.id and x.household_id = m.household_id
     for update;
@@ -247,6 +269,11 @@ begin
       once_since = case when c.recurrence = 'once' and x.recurrence <> 'once'
                         then clock_timestamp() else x.once_since end
     where x.id = c.id;
+    -- One that a child has taken keeps what they took it for.
+    update public.tasks t set
+      name = c.name, icon = c.icon, category = c.category, personal_value = c.personal_value,
+      group_value = c.group_value, buyout_price = c.buyout_price
+    where t.chore_id = c.id and t.status = 'open';
   end if;
 
   perform app.spawn_tasks(m.household_id, (now() at time zone 'Asia/Jerusalem')::date);
@@ -315,7 +342,29 @@ begin
   update public.tasks
   set status = 'claimed', assignee_id = child.id, assigned_by_parent = true, note = null
   where id = t.id;
+  if t.assignee_id <> child.id then
+    perform app.notify(array[t.assignee_id], 'returned', 'שינוי במטלות',
+      format('ההורים העבירו את המטלה "%s", היא כבר לא אצלך', t.name));
+  end if;
   perform app.notify(array[child.id], 'assigned', 'מטלה חדשה בשבילך', format('המטלה "%s" מחכה לך', t.name));
+  perform app.touch(m.household_id);
+end $$;
+
+-- Takes a task back from a child who has not finished it. No coins were paid for it yet.
+-- If its chore was archived meanwhile, the task is cancelled instead (cancel_if_archived).
+create function public.return_task(p_task_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  m public.members := app.require_parent();
+  t public.tasks := app.lock_task(m.household_id, p_task_id);
+begin
+  if t.status <> 'claimed' then
+    raise exception 'BAD_STATE';
+  end if;
+
+  update public.tasks set status = 'open', assignee_id = null, assigned_by_parent = false, note = null
+  where id = t.id;
+  perform app.notify(array[t.assignee_id], 'returned', 'שינוי במטלות',
+    format('ההורים החזירו ללוח את המטלה "%s"', t.name));
   perform app.touch(m.household_id);
 end $$;
 
@@ -484,6 +533,6 @@ create or replace function app.state_extra(m public.members) returns jsonb langu
 $$;
 
 select app.expose(f) from unnest(array[
-  'save_chore', 'archive_chore', 'assign_task', 'approve_task', 'reject_task', 'undo_approval',
+  'save_chore', 'archive_chore', 'assign_task', 'return_task', 'approve_task', 'reject_task', 'undo_approval',
   'claim_task', 'release_task', 'submit_task'
 ]) f;

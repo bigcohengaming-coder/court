@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { freshDb, makeHome, type Db, type Person, type User } from '../db'
 
@@ -9,8 +10,8 @@ const drink = { name: 'משקה ריבר', icon: '🥤', kind: 'personal', price
 const pizza = { name: 'ערב פיצה', icon: '🍕', kind: 'family', price: 30 }
 
 const save = (u: User, p: object) => u.rpc('save_prize', { p }) as Promise<string>
-const buy = (u: User, p_prize_id: string) => u.rpc('buy_prize', { p_prize_id })
-const propose = (u: User, p_prize_id: string) => u.rpc('propose_prize', { p_prize_id })
+const buy = (u: User, p_prize_id: string) => u.rpc('buy_prize', { p_prize_id, p_request_id: randomUUID() })
+const propose = (u: User, p_prize_id: string) => u.rpc('propose_prize', { p_prize_id, p_request_id: randomUUID() })
 const yes = (u: User, p_purchase_id: string) => u.rpc('vote_prize', { p_purchase_id, p_yes: true })
 const no = (u: User, p_purchase_id: string) => u.rpc('vote_prize', { p_purchase_id, p_yes: false })
 const state = (u: User) => u.rpc('get_state')
@@ -223,8 +224,8 @@ test('no children left cancels', async () => {
 
   await coin(a, 40, 'group')
   const second = await save(owner, pizza)
-  await db.sql(`insert into public.purchases (household_id, prize_id, name, icon, kind, price, requested_by, status)
-    select household_id, id, name, icon, kind, price, $2, 'proposed' from public.prizes where id=$1`,
+  await db.sql(`insert into public.purchases (household_id, prize_id, name, icon, kind, price, requested_by, status, request_id)
+    select household_id, id, name, icon, kind, price, $2, 'proposed', gen_random_uuid() from public.prizes where id=$1`,
     [second, a.memberId])
   await owner.rpc('remove_member', { p_member_id: a.memberId })
   expect((await purchases()).map(p => p.status)).toEqual(['to_give', 'cancelled'])
@@ -384,7 +385,7 @@ test('two cancels at once refund once', async () => {
 })
 
 test('the new functions and tables are closed to anon', async () => {
-  await expect(db.sqlAs('anon', 'select public.buy_prize(gen_random_uuid())')).rejects.toThrow('permission denied')
+  await expect(db.sqlAs('anon', 'select public.buy_prize(gen_random_uuid(), gen_random_uuid())')).rejects.toThrow('permission denied')
   for (const table of ['prizes', 'purchases', 'purchase_votes'])
     for (const role of ['anon', 'authenticated'])
       await expect(db.sqlAs(role, `select * from public.${table}`)).rejects.toThrow('permission denied')

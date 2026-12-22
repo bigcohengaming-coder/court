@@ -15,7 +15,9 @@ create table public.prizes (
   icon text not null,
   kind text not null check (kind in ('personal', 'family')),
   price int not null check (price between 1 and 100000),
-  archived boolean not null default false
+  archived boolean not null default false,
+  request_id uuid,  -- the phone's, so that a creation sent twice makes one prize
+  unique (household_id, request_id)
 );
 create index prizes_by_household on public.prizes (household_id);
 
@@ -30,7 +32,9 @@ create table public.purchases (
   requested_by uuid not null references public.members,
   status text not null check (status in ('proposed', 'to_give', 'given', 'cancelled')),
   created_at timestamptz not null default clock_timestamp(),
-  given_at timestamptz
+  given_at timestamptz,
+  request_id uuid not null,  -- the phone's, so that a purchase sent twice is charged once
+  unique (requested_by, request_id)
 );
 create index purchases_by_household on public.purchases (household_id, status);
 create unique index purchases_one_proposal_per_prize on public.purchases (prize_id) where status = 'proposed';
@@ -77,6 +81,24 @@ begin
     raise exception 'BAD_STATE';
   end if;
   return p;
+end $$;
+
+-- Whether this request was already carried out: its answer was lost, and the child tapped again.
+-- The caller holds the home's lock, so of two at once the second finds what the first one did.
+create function app.already_requested(m public.members, request_id uuid, prize_id uuid) returns boolean
+language plpgsql set search_path = '' as $$
+declare
+  asked_for uuid;
+begin
+  if already_requested.request_id is null then
+    raise exception 'BAD_INPUT';
+  end if;
+  select p.prize_id into asked_for from public.purchases p
+  where p.requested_by = m.id and p.request_id = already_requested.request_id;
+  if asked_for <> already_requested.prize_id then
+    raise exception 'BAD_INPUT';
+  end if;
+  return asked_for is not null;
 end $$;
 
 -- Locks and returns a purchase of the given household.
@@ -154,6 +176,7 @@ execute function app.settle_without_child();
 ---------------------------------------------------------------------------- the parents' prizes
 
 -- Creates a prize, or replaces one when p has an id. A prize never changes kind.
+-- A repeated creation is known by its requestId, as in save_chore.
 create function public.save_prize(p jsonb) returns uuid language plpgsql security definer set search_path = '' as $$
 declare
   m public.members := app.require_parent();
@@ -171,15 +194,22 @@ begin
     raise exception 'BAD_INPUT';
   end if;
 
-  if coalesce(jsonb_typeof(p -> 'id'), 'null') = 'null' then
-    insert into public.prizes (household_id, name, icon, kind, price)
-    values (m.household_id, z.name, z.icon, z.kind, z.price)
+  z.id := app.json_uuid(p -> 'id');
+  if z.id is null then
+    z.request_id := app.json_uuid(p -> 'requestId');
+    select * into old from public.prizes x
+    where x.household_id = m.household_id and x.request_id = z.request_id;
+    if old.archived then
+      return old.id;
+    end if;
+    z.id := old.id;
+  end if;
+
+  if z.id is null then
+    insert into public.prizes (household_id, name, icon, kind, price, request_id)
+    values (m.household_id, z.name, z.icon, z.kind, z.price, z.request_id)
     returning id into z.id;
   else
-    if coalesce(p ->> 'id' !~* '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$', true) then
-      raise exception 'BAD_INPUT';
-    end if;
-    z.id := (p ->> 'id')::uuid;
     select * into old from public.prizes x
     where x.id = z.id and x.household_id = m.household_id
     for update;
@@ -248,14 +278,20 @@ end $$;
 
 ---------------------------------------------------------------------------- the children's purchases
 
-create function public.buy_prize(p_prize_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+-- p_request_id is made by the phone, one for each wish: a repeat of it does nothing more.
+create function public.buy_prize(p_prize_id uuid, p_request_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
 declare
   m public.members := app.enter_prize_hall();
-  z public.prizes := app.prize_on_sale(m.household_id, p_prize_id, 'personal');
+  z public.prizes;
   purchase uuid;
 begin
-  insert into public.purchases (household_id, prize_id, name, icon, kind, price, requested_by, status)
-  values (m.household_id, z.id, z.name, z.icon, z.kind, z.price, m.id, 'to_give')
+  if app.already_requested(m, p_request_id, p_prize_id) then
+    return;
+  end if;
+  z := app.prize_on_sale(m.household_id, p_prize_id, 'personal');
+  insert into public.purchases (household_id, prize_id, name, icon, kind, price, requested_by, status, request_id)
+  values (m.household_id, z.id, z.name, z.icon, z.kind, z.price, m.id, 'to_give', p_request_id)
   returning id into purchase;
   -- Raises without enough coins, which takes the purchase back with it.
   perform app.spend_personal(m, z.price, 'purchase', null, purchase);
@@ -267,12 +303,17 @@ begin
 end $$;
 
 -- Proposing is also the proposer's yes, so an only child buys at once.
-create function public.propose_prize(p_prize_id uuid) returns void language plpgsql security definer set search_path = '' as $$
+create function public.propose_prize(p_prize_id uuid, p_request_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
 declare
   m public.members := app.enter_prize_hall();
-  z public.prizes := app.prize_on_sale(m.household_id, p_prize_id, 'family');
+  z public.prizes;
   purchase uuid;
 begin
+  if app.already_requested(m, p_request_id, p_prize_id) then
+    return;
+  end if;
+  z := app.prize_on_sale(m.household_id, p_prize_id, 'family');
   if exists (select from public.purchases where prize_id = z.id and status = 'proposed') then
     raise exception 'BAD_STATE';
   end if;
@@ -280,8 +321,8 @@ begin
     raise exception 'NOT_ENOUGH_COINS';
   end if;
 
-  insert into public.purchases (household_id, prize_id, name, icon, kind, price, requested_by, status)
-  values (m.household_id, z.id, z.name, z.icon, z.kind, z.price, m.id, 'proposed')
+  insert into public.purchases (household_id, prize_id, name, icon, kind, price, requested_by, status, request_id)
+  values (m.household_id, z.id, z.name, z.icon, z.kind, z.price, m.id, 'proposed', p_request_id)
   returning id into purchase;
   insert into public.purchase_votes (purchase_id, member_id) values (purchase, m.id);
   perform app.notify(array_remove(app.active_ids(m.household_id, 'child'), m.id), 'approval',

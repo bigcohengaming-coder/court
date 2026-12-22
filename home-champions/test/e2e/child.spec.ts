@@ -155,7 +155,7 @@ test('a family proposal shows who has approved, and a no asks first', async ({ p
   const [noa, itay, mia] = home.kids
   const pizza = await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
   await home.give(150)
-  await noa.rpc('propose_prize', { p_prize_id: pizza })
+  await noa.rpc('propose_prize', { p_prize_id: pizza, p_request_id: crypto.randomUUID() })
   await open(page, itay, 'prizes')
 
   const vote = region(page, 'הצבעה משפחתית')
@@ -230,7 +230,7 @@ async function fullHome(request: Parameters<typeof makeHome>[0]) {
   const own = await home.addPrize({ name: 'יוגורט קפוא עם כל התוספות שיש בעולם', kind: 'personal', price: 100000 })
   await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 1 })
   const family = await home.addPrize({ name: 'ערב משחקי קופסה עם כל המשפחה המורחבת', kind: 'family', price: 9999 })
-  await b.rpc('propose_prize', { p_prize_id: family })
+  await b.rpc('propose_prize', { p_prize_id: family, p_request_id: crypto.randomUUID() })
   return { ...home, own }
 }
 
@@ -424,7 +424,7 @@ test('a proposal with no yes left shows no empty yes line', async ({ page, reque
   const [noa, itay] = home.kids
   const pizza = await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
   await home.give(150)
-  await noa.rpc('propose_prize', { p_prize_id: pizza })
+  await noa.rpc('propose_prize', { p_prize_id: pizza, p_request_id: crypto.randomUUID() })
   // Leaving takes the proposer's vote along.
   await home.owner.rpc('remove_member', { p_member_id: noa.memberId })
   await open(page, itay, 'prizes')

@@ -73,7 +73,7 @@ describe('act', () => {
     await tick()
     expect(store.get().toast?.text).toBe(messageFor('TASK_TAKEN'))
     loads[0].resolve(pending)
-    expect(await result).toEqual({ ok: false, code: 'TASK_TAKEN' })
+    expect(await result).toEqual({ ok: false, code: 'TASK_TAKEN', seen: true })
     expect(store.get().state).toEqual(pending)
   })
 
@@ -83,7 +83,7 @@ describe('act', () => {
     calls[0].resolve({ ok: false, reason: 'BAD_PIN' })
     await tick()
     loads[0].resolve(pending)
-    expect(await result).toEqual({ ok: false, code: 'BAD_PIN' })
+    expect(await result).toEqual({ ok: false, code: 'BAD_PIN', seen: true })
     expect(store.get().toast?.text).toBe(messageFor('BAD_PIN'))
   })
 
@@ -93,7 +93,8 @@ describe('act', () => {
     calls[0].reject(new AppError('OFFLINE'))
     await tick()
     loads[0].reject(new AppError('OFFLINE'))
-    await first
+    // The state was not loaded either, so nobody knows what the call did.
+    expect(await first).toEqual({ ok: false, code: 'OFFLINE' })
     void store.act('claim_task')
     expect(calls).toHaveLength(2)
   })

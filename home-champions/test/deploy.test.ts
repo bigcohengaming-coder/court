@@ -32,3 +32,7 @@ test('the blueprint is a static site with the two public values and the right ca
 test('send-push checks its own secret, so the platform must not ask for a token', () => {
   expect(read('supabase/config.toml')).toContain('[functions.send-push]\nverify_jwt = false')
 })
+
+test('pg_net goes into the extensions schema, not into public', () => {
+  expect(read('supabase/cron.sql')).toContain('create extension if not exists pg_net with schema extensions;')
+})

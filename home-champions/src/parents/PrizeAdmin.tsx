@@ -1,6 +1,7 @@
 // The prizes on sale.
 import { useRef, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
+import { useRequests } from '../requests'
 import type { Act, ActiveState, Prize, PrizeKind } from '../types'
 import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Section, Starters } from '../ui'
 
@@ -31,6 +32,8 @@ function PrizeForm({ prize, act, onDone }: { prize: Prize | null; act: Act; onDo
   const [kind, setKind] = useState<PrizeKind>(prize?.kind ?? 'personal')
   const [price, setPrice] = useState(String(prize?.price ?? ''))
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // Saving again after a lost answer does not make a second one.
+  const [requestId] = useState(() => crypto.randomUUID())
 
   const save = async (e: Event) => {
     e.preventDefault()
@@ -40,7 +43,8 @@ function PrizeForm({ prize, act, onDone }: { prize: Prize | null; act: Act; onDo
     if (!/^\d+$/.test(price) || Number(price) < 1 || Number(price) > 100000) wrong.price = 'מספר שלם, מ-1 עד 100,000.'
     setErrors(wrong)
     if (Object.keys(wrong).length) return
-    if ((await act('save_prize', { p: { id: prize?.id, name, icon, kind, price: Number(price) } })).ok) onDone()
+    const p = { id: prize?.id, requestId, name, icon, kind, price: Number(price) }
+    if ((await act('save_prize', { p })).ok) onDone()
   }
 
   return (
@@ -70,11 +74,12 @@ function PrizeForm({ prize, act, onDone }: { prize: Prize | null; act: Act; onDo
   )
 }
 
-export function PrizeAdmin({ state: { prizes }, act, locked, shape }: {
+export function PrizeAdmin({ state, act, locked, shape }: {
   state: ActiveState; act: Act; locked: boolean
   /** Changes whenever something above or in this section moves. */
   shape: string
 }) {
+  const { prizes } = state
   /** A prize's id, or 'new'. */
   const [editing, setEditing] = useState<string | null>(null)
   const [archiving, setArchiving] = useState<string | null>(null)
@@ -86,7 +91,12 @@ export function PrizeAdmin({ state: { prizes }, act, locked, shape }: {
   if (!prizes.length) offering.current = true
   const examples = offering.current ? EXAMPLES.filter(x => !prizes.some(p => p.name === x.name)) : []
 
-  const guard = useListGuard(shape, act)
+  const guard = useListGuard(shape, act, { replaces: true })
+  const requests = useRequests(state)
+  const add = (p: Draft) => {
+    requests.begin(p.name)
+    void requests.send(p.name, requestId => guard.act('save_prize', { p: { ...p, requestId } }))
+  }
 
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
@@ -98,7 +108,7 @@ export function PrizeAdmin({ state: { prizes }, act, locked, shape }: {
         <Starters items={examples.map(x => ({
           name: x.name, icon: x.icon,
           detail: `${x.kind === 'family' ? 'משפחתי' : 'אישי'} · ${x.price} ${x.kind === 'family' ? '💎' : '🪙'}`,
-          add: () => { void guard.act('save_prize', { p: x }) }
+          add: () => add(x)
         }))} />
       </div>
       {prizes.map(p => (

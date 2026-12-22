@@ -4,7 +4,7 @@
 -- There is no secret to fill in: the database made its own (migration 009).
 
 create extension if not exists pg_cron;
-create extension if not exists pg_net;
+create extension if not exists pg_net with schema extensions;
 
 -- >>> THE ONE LINE TO CHANGE FOR ANOTHER PROJECT: the address of its send-push function. <<<
 update app.push_config set function_url = 'https://slmgmtuvmrevxeeoskac.supabase.co/functions/v1/send-push';

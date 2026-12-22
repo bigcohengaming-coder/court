@@ -174,7 +174,7 @@ test('another home cannot reach anything', async () => {
   expect((await state(a)).tasks).toHaveLength(1)
 })
 
-test('editing a chore does not change a live task', async () => {
+test('editing a chore does not change a task that was taken', async () => {
   const { owner, kids: [a] } = await home()
   const id = await owner.rpc('save_chore', { p: { ...chore, recurrence: 'daily' } })
   const [t] = await tasksOf()
@@ -187,6 +187,74 @@ test('editing a chore does not change a live task', async () => {
   await owner.rpc('approve_task', { p_task_id: t.id })
   expect(await balances(a)).toEqual([10, 5])
   expect(await tasksOf()).toHaveLength(1)
+})
+
+test('editing a chore changes its task while nobody has taken it', async () => {
+  const { owner, kids: [a] } = await home()
+  const id = await owner.rpc('save_chore', { p: chore })
+  const edited = { ...chore, id, name: 'סירים', icon: '🍳', category: 'בישול', personalValue: 20, groupValue: 8, buyoutPrice: 33 }
+  await owner.rpc('save_chore', { p: edited })
+  const [t] = await tasksOf()
+  expect(t).toMatchObject({ status: 'open', name: 'סירים', icon: '🍳', category: 'בישול', personal_value: 20, group_value: 8, buyout_price: 33 })
+  // Another chore's task is left alone.
+  const other = await newTask(owner)
+  await a.rpc('claim_task', { p_task_id: t.id })
+  await owner.rpc('save_chore', { p: { ...edited, name: 'אחר', personalValue: 99 } })
+  expect(await task(t.id)).toMatchObject({ name: 'סירים', personal_value: 20 })
+  expect(await task(other)).toMatchObject({ name: chore.name, personal_value: 10 })
+  await a.rpc('submit_task', { p_task_id: t.id })
+  await owner.rpc('approve_task', { p_task_id: t.id })
+  expect(await balances(a)).toEqual([20, 8])
+  await owner.rpc('save_chore', { p: { ...chore, id: undefined } })
+  expect(await task(t.id)).toMatchObject({ status: 'done', personal_value: 20 })
+})
+
+test('a parent returns a claimed task to the board, and no coins move', async () => {
+  const { owner, kids: [a, b] } = await home()
+  const p_task_id = await newTask(owner)
+  await expect(owner.rpc('return_task', { p_task_id })).rejects.toThrow('BAD_STATE')
+  await owner.rpc('assign_task', { p_task_id, p_member_id: a.memberId })
+  await a.rpc('submit_task', { p_task_id })
+  await expect(owner.rpc('return_task', { p_task_id })).rejects.toThrow('BAD_STATE')
+  await owner.rpc('reject_task', { p_task_id, p_note: 'עוד קצת' })
+  await owner.rpc('return_task', { p_task_id })
+  expect(await task(p_task_id)).toMatchObject({ status: 'open', assignee_id: null, assigned_by_parent: false, note: null })
+  expect(await ledger()).toEqual([])
+  expect(await lastNote(a)).toMatchObject({ body: 'ההורים החזירו ללוח את המטלה "כלים"' })
+  await b.rpc('claim_task', { p_task_id })
+  expect((await task(p_task_id)).assignee_id).toBe(b.memberId)
+})
+
+test('only an unlocked parent of the home returns a task', async () => {
+  const { owner, kids: [a, b] } = await home()
+  const p_task_id = await newTask(owner)
+  await a.rpc('claim_task', { p_task_id })
+  for (const u of [a, b]) await expect(u.rpc('return_task', { p_task_id })).rejects.toThrow('NOT_ALLOWED')
+  const other = await makeHome(db, [])
+  await expect(other.owner.rpc('return_task', { p_task_id })).rejects.toThrow('NOT_ALLOWED')
+  await owner.rpc('parent_lock')
+  await expect(owner.rpc('return_task', { p_task_id })).rejects.toThrow('PARENT_LOCKED')
+  expect((await task(p_task_id)).status).toBe('claimed')
+})
+
+test('returning a task of a chore that was removed cancels it', async () => {
+  const { owner, kids: [a] } = await home()
+  const p_task_id = await newTask(owner)
+  await a.rpc('claim_task', { p_task_id })
+  await owner.rpc('archive_chore', { p_id: (await task(p_task_id)).chore_id })
+  await owner.rpc('return_task', { p_task_id })
+  expect(await task(p_task_id)).toMatchObject({ status: 'cancelled', assignee_id: null })
+})
+
+test('a child whose task moves to another is told, without blame', async () => {
+  const { owner, kids: [a, b] } = await home()
+  const p_task_id = await newTask(owner)
+  await a.rpc('claim_task', { p_task_id })
+  await owner.rpc('assign_task', { p_task_id, p_member_id: b.memberId })
+  expect(await lastNote(a)).toMatchObject({ body: 'ההורים העבירו את המטלה "כלים", היא כבר לא אצלך' })
+  const told = (await notes(b)).length
+  await owner.rpc('assign_task', { p_task_id, p_member_id: b.memberId })
+  expect((await notes(b)).slice(told).every(n => n.kind === 'assigned')).toBe(true)
 })
 
 test('chore input is checked', async () => {

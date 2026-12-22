@@ -23,7 +23,7 @@ export type Household = {
   joinCode?: string
 }
 
-/** Active members; the owner also gets the pending ones, who have no role yet. */
+/** Active members; the owner also gets the pending ones, who have no role yet, and the removed. */
 export type Member = {
   id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean
   /** A child's; null for a parent. */
@@ -91,7 +91,8 @@ export type State = ActiveState | OutsideState
 
 export const isActive = (s: State): s is ActiveState => s.me?.status === 'active'
 
-/** BUSY: an identical call was still running, so this one was dropped. */
-export type ActResult = { ok: true; value: unknown } | { ok: false; code: string }
+/** BUSY: an identical call was still running, so this one was dropped.
+ * `seen`: the state was loaded after the failure, so what shows is what the call did, if anything. */
+export type ActResult = { ok: true; value: unknown } | { ok: false; code: string; seen?: boolean }
 /** quiet: no toast on failure, for a form that says what went wrong itself. */
 export type Act = (name: string, args?: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<ActResult>

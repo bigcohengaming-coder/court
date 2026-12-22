@@ -156,14 +156,20 @@ begin
   return m;
 end $$;
 
--- For create and join. Holds a per-user lock to the end of the transaction, so that
--- parallel calls can neither open two memberships nor outrun the attempt limit.
-create function app.require_newcomer() returns void language plpgsql set search_path = '' as $$
+-- Holds a per-user lock to the end of the transaction, so that parallel calls can neither
+-- open two memberships nor outrun the attempt limit.
+create function app.lock_caller() returns void language plpgsql set search_path = '' as $$
 begin
   if auth.uid() is null then
     raise exception 'NOT_ALLOWED';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text, 0));
+end $$;
+
+-- For create and join.
+create function app.require_newcomer() returns void language plpgsql set search_path = '' as $$
+begin
+  perform app.lock_caller();
   if exists (select from public.members where user_id = auth.uid() and status in ('pending', 'active')) then
     raise exception 'BAD_STATE';
   end if;
@@ -424,7 +430,8 @@ end $$;
 
 ---------------------------------------------------------------------------- changing phones
 
--- A one-time code, good for an hour, that moves a member to whoever redeems it.
+-- A one-time code, good for an hour, that moves a member to whoever redeems it. For a member who
+-- was removed it is also the way back: they stay removed until it is redeemed.
 create function public.create_login_code(p_member_id uuid)
 returns text language plpgsql security definer set search_path = '' as $$
 declare
@@ -436,7 +443,8 @@ begin
   if target.id = owner.id then
     raise exception 'NOT_ALLOWED';
   end if;
-  if target.status <> 'active' then
+  -- Someone removed before being let in has no role, and nothing to come back to.
+  if target.status not in ('active', 'removed') or target.role is null then
     raise exception 'BAD_STATE';
   end if;
 
@@ -447,13 +455,21 @@ begin
   return code;
 end $$;
 
+-- The member arrives as they were: same coins, history, role and gender. A join request that was
+-- waiting on this phone is closed, since the person is in.
 create function public.redeem_login_code(p_code text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   hash text := app.hash_code(app.normalize_code(p_code));
   target public.members;
+  request public.members;
+  home uuid;
 begin
-  perform app.require_newcomer();
+  perform app.lock_caller();
+  request := app.me();
+  if request.status = 'active' then
+    raise exception 'BAD_STATE';
+  end if;
   if app.too_many_attempts() then
     return jsonb_build_object('ok', false, 'reason', 'TOO_MANY');
   end if;
@@ -464,16 +480,37 @@ begin
   if not found then
     return app.bad_code();
   end if;
+
+  -- The homes' parent-action locks (002), before any row: a child who comes back has a say in an
+  -- open family vote, which the last vote must not miss. In order, as run_schedule takes them.
+  for home in
+    select x.id from public.households x
+    where x.id = target.household_id or (request.status = 'pending' and x.id = request.household_id)
+    order by x.id
+  loop
+    perform pg_advisory_xact_lock(hashtextextended(home::text, 1));
+  end loop;
+  if request.status = 'pending' then
+    request := app.lock_member(request.household_id, request.id);
+    -- Approved while we waited.
+    if request.status = 'active' then
+      raise exception 'BAD_STATE';
+    end if;
+  end if;
   target := app.lock_member(target.household_id, target.id);
 
   -- Spent only now that the locks are held, so two redeemers cannot both win.
   update public.login_codes set used_at = now()
   where code_hash = hash and used_at is null and expires_at > now();
-  if not found or target.status <> 'active' then
+  if not found or target.status not in ('active', 'removed') then
     return app.bad_code();
   end if;
 
-  update public.members set user_id = auth.uid() where id = target.id;
+  if request.status = 'pending' then
+    update public.members set status = 'removed' where id = request.id;
+    perform app.touch(request.household_id);
+  end if;
+  update public.members set user_id = auth.uid(), status = 'active' where id = target.id;
   -- The old phone stops getting this member's notifications.
   delete from public.push_subscriptions where member_id = target.id;
   perform app.touch(target.household_id);

@@ -98,8 +98,8 @@ export function createStore({ call, load, user, cache }: Deps) {
         result = { ok: false, code: codeOf(e) }
       }
       if (!result.ok && !quiet) toast(messageFor(result.code))
-      await refresh()
-      return result
+      const seen = await refresh()
+      return result.ok || !seen ? result : { ...result, seen }
     } finally {
       running.delete(key)
     }

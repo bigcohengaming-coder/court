@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
+import { useRequests } from '../requests'
 import type { Act, ActiveState, Prize, Purchase } from '../types'
 import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
@@ -100,6 +101,7 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
+  const requests = useRequests(state)
   const [refusing, setRefusing] = useState<string | null>(null)
   // Each is gone once it can no longer be done, which closes its dialog.
   const buy = prizes.find(z => z.id === buying && z.price <= (z.kind === 'family' ? balances.group : balance)
@@ -115,7 +117,7 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
             have={kind === 'family' ? balances.group : child ? balance : null}
             buy={child ? (kind === 'family' ? 'להציע לכולם' : 'לקנות') : null}
             proposed={proposals.some(p => p.prizeId === z.id)}
-            onBuy={() => setBuying(z.id)} />
+            onBuy={() => { requests.begin(z.id); setBuying(z.id) }} />
         ))}
         {!list.length && (
           <p class="quiet">{child ? 'עוד אין כאן פרסים. אפשר לבקש מההורים להוסיף.' : 'עוד אין כאן פרסים. מוסיפים בלשונית ״הורים״.'}</p>
@@ -142,7 +144,8 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
       <ConfirmDialog open={buy !== undefined} onClose={() => setBuying(null)}
         title={buy?.kind === 'family' ? 'להציע לכולם?' : 'לקנות?'}
         confirm={buy?.kind === 'family' ? 'להציע' : 'לקנות'}
-        onConfirm={() => act(buy!.kind === 'family' ? 'propose_prize' : 'buy_prize', { p_prize_id: buy!.id })}>
+        onConfirm={() => requests.send(buy!.id, id =>
+          act(buy!.kind === 'family' ? 'propose_prize' : 'buy_prize', { p_prize_id: buy!.id, p_request_id: id }))}>
         {buy && <>
           <p><span aria-hidden="true">{buy.icon}</span> <bdi>{buy.name}</bdi></p>
           {buy.kind === 'personal'
