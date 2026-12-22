@@ -19,6 +19,7 @@ const MESSAGES = new Map(Object.entries({
   BAD_STATE: 'זה כבר השתנה. רעננו ונסו שוב.',
   BAD_INPUT: 'משהו בפרטים לא תקין. בדקו ונסו שוב.',
   OFFLINE: 'אין חיבור לאינטרנט. נסו שוב.',
+  SERVER_DOWN: 'השרת מושהה או עמוס. אם זה נמשך, ההורה שפתח את הבית יכול להפעיל אותו מחדש ב-Supabase.',
   BAD_CODE: 'הקוד לא נכון או שפג תוקפו.',
   TOO_MANY: 'יותר מדי ניסיונות. נסו שוב בעוד שעה.',
   BAD_PIN: 'הקוד הסודי לא נכון.',
@@ -40,9 +41,16 @@ export const messageFor = (code: string): string => MESSAGES.get(code) ?? 'מש�
 // How the browsers and supabase-js word a request that never got an answer.
 const NO_NETWORK = /failed to fetch|load failed|networkerror|timed? ?out|aborted/i
 
+/** What a free Supabase project answers while it is paused (540) or over its quota (402). */
+export const isPaused = (status: number) => status === 540 || status === 402
+
+// Those, and what the gateways in front of the server say when it does not answer them.
+const isDown = (status: number) => isPaused(status) || (status >= 502 && status <= 504) || (status >= 520 && status <= 544)
+
 /** Reads the message and HTTP status of a failed request. */
 export function toAppError(message: string, status?: number): AppError {
   if (MESSAGES.has(message)) return new AppError(message)
+  if (status !== undefined && isDown(status)) return new AppError('SERVER_DOWN')
   return new AppError(status === 0 || NO_NETWORK.test(message) ? 'OFFLINE' : 'UNKNOWN')
 }
 

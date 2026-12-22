@@ -12,6 +12,7 @@ const copy = {
   BAD_CODE: 'הקוד לא נכון או שפג תוקפו.',
   TOO_MANY: 'יותר מדי ניסיונות. נסו שוב בעוד שעה.',
   BAD_PIN: 'הקוד הסודי לא נכון.',
+  SERVER_DOWN: 'השרת מושהה או עמוס. אם זה נמשך, ההורה שפתח את הבית יכול להפעיל אותו מחדש ב-Supabase.',
   BLOCKED: 'יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.'
 }
 
@@ -51,6 +52,9 @@ describe('toAppError', () => {
     'reads "%s" as offline', message => expect(toAppError(message).code).toBe('OFFLINE'))
   it('reads a request that got no answer as offline', () => {
     expect(toAppError('', 0).code).toBe('OFFLINE')
+  })
+  it.each([402, 502, 503, 504, 522, 540, 544])('reads the status %i as a server that is down', status => {
+    expect(toAppError('<html>timed out</html>', status).code).toBe('SERVER_DOWN')
   })
   it('hides everything else', () => {
     expect(toAppError('duplicate key value violates unique constraint', 409).code).toBe('UNKNOWN')

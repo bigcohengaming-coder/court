@@ -1,10 +1,10 @@
 // The only module that talks to a server: Supabase, or test/dev-server.ts while developing.
 import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
-import { AppError, toAppError } from './errors'
+import { AppError, isPaused, toAppError } from './errors'
 
 export type Api = {
   rpc<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>
-  /** Null when signed out. Throws OFFLINE if the session cannot be checked. */
+  /** Null when signed out. Throws OFFLINE or SERVER_DOWN if the session cannot be checked. */
   userId(): Promise<string | null>
   /** The signed-in user as this phone remembers it: at once, offline too, without checking. */
   storedUserId(): string | null
@@ -46,17 +46,36 @@ function supabaseApi(): Api {
   // The only links into the app are the confirmation emails, whose tokens are not to be used
   // (email-link.ts), so the client leaves the address alone.
   const client = () => (made ??= createClient(url!, key!, {
+    global: { fetch: patientFetch },
     auth: { storageKey: SESSION, flowType: 'implicit', detectSessionInUrl: false }
   }))
+  // supabase-js takes a refresh answered with 540 or 402 for a refused session, and signs the phone
+  // out for good. A 503 it takes for a server in trouble: it keeps the session and tries again.
+  const onPaused = new Set<() => void>()
+  async function patientFetch(input: RequestInfo | URL, init?: RequestInit) {
+    const answer = await fetch(input, init)
+    const { pathname } = new URL(input instanceof Request ? input.url : input)
+    if (!pathname.startsWith('/auth/v1/') || !isPaused(answer.status)) return answer
+    onPaused.forEach(f => f())
+    return new Response(null, { status: 503 })
+  }
   const storedUserId = (): string | null => {
     try { return JSON.parse(localStorage.getItem(SESSION) ?? 'null')?.user?.id ?? null } catch { return null }
   }
 
   const userId = async () => {
-    const { data, error } = await client().auth.getSession()
-    // An expired session that cannot be renewed for lack of network is not a sign-out.
-    if (error && isAuthRetryableFetchError(error)) throw new AppError('OFFLINE')
-    return data.session?.user.id ?? null
+    // It tries again for half a minute before giving up. A paused server is worth saying at once.
+    let paused!: () => void
+    const refused = new Promise<never>((_, reject) => { paused = () => reject(new AppError('SERVER_DOWN')) })
+    onPaused.add(paused)
+    try {
+      const { data, error } = await Promise.race([client().auth.getSession(), refused])
+      // An expired session that cannot be renewed for now is not a sign-out.
+      if (error && isAuthRetryableFetchError(error)) throw new AppError(error.status ? 'SERVER_DOWN' : 'OFFLINE')
+      return data.session?.user.id ?? null
+    } finally {
+      onPaused.delete(paused)
+    }
   }
   const done = ({ error }: { error: Parameters<typeof authError>[0] | null }) => {
     if (error) throw authError(error)
@@ -64,6 +83,8 @@ function supabaseApi(): Api {
 
   return {
     async rpc<T>(name: string, args: Record<string, unknown> = {}) {
+      // Without this, a call made while the session cannot be renewed goes out as nobody's.
+      await userId()
       const { data, error, status } = await client().rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
       if (error) throw toAppError(error.message, status)
       return data as T
