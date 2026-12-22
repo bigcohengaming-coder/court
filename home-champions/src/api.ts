@@ -1,0 +1,133 @@
+// The only module that talks to a server: Supabase, or test/dev-server.ts while developing.
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
+import { AppError, toAppError } from './errors'
+
+export type Api = {
+  rpc<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>
+  /** Null when signed out. Throws OFFLINE if the session cannot be checked. */
+  userId(): Promise<string | null>
+  /** Keeps the current session if there is one: a new user would lose the membership. */
+  signInAnonymously(): Promise<void>
+  signUp(email: string, password: string): Promise<void>
+  signIn(email: string, password: string): Promise<void>
+  /** Calls back when a different user signs in, or the user signs out. */
+  onAuthChange(cb: () => void): () => void
+  /** Calls back when the home changes, and whenever the connection is (re)made. */
+  onChanged(syncKey: string, cb: () => void): () => void
+}
+
+const TIMEOUT = 15_000
+
+const url: string | undefined = import.meta.env.VITE_SUPABASE_URL
+const key: string | undefined = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+
+// Spelled out, here and nowhere else: a build replaces DEV with false, which drops the dev backend.
+const devUrl: string | undefined = import.meta.env.DEV ? import.meta.env.VITE_DEV_API : undefined
+
+export const configured = Boolean(devUrl || (url && key))
+
+// Sign-in failures keep Supabase's own code (invalid_credentials, user_already_exists, ...).
+const authError = (e: { message: string; status?: number; code?: string }) => {
+  const known = toAppError(e.message, e.status)
+  return known.code === 'UNKNOWN' && e.code ? new AppError(e.code) : known
+}
+
+function supabaseApi(): Api {
+  let made: SupabaseClient | undefined
+  const client = () => (made ??= createClient(url!, key!))
+
+  const userId = async () => {
+    const { data, error } = await client().auth.getSession()
+    // An expired session that cannot be renewed for lack of network is not a sign-out.
+    if (error && isAuthRetryableFetchError(error)) throw new AppError('OFFLINE')
+    return data.session?.user.id ?? null
+  }
+  const done = ({ error }: { error: Parameters<typeof authError>[0] | null }) => {
+    if (error) throw authError(error)
+  }
+
+  return {
+    async rpc<T>(name: string, args: Record<string, unknown> = {}) {
+      const { data, error, status } = await client().rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
+      if (error) throw toAppError(error.message, status)
+      return data as T
+    },
+    userId,
+    async signInAnonymously() {
+      if (!(await userId())) done(await client().auth.signInAnonymously())
+    },
+    signUp: async (email, password) => done(await client().auth.signUp({ email, password })),
+    signIn: async (email, password) => done(await client().auth.signInWithPassword({ email, password })),
+    onAuthChange(cb) {
+      let last: string | null | undefined
+      const { data } = client().auth.onAuthStateChange((_event, session) => {
+        const id = session?.user.id ?? null
+        // Deferred: calling Supabase from inside this callback deadlocks it.
+        if (last !== undefined && id !== last) setTimeout(cb)
+        last = id
+      })
+      return () => data.subscription.unsubscribe()
+    },
+    onChanged(syncKey, cb) {
+      const channel = client().channel(`house:${syncKey}`)
+        .on('broadcast', { event: 'changed' }, () => cb())
+        .subscribe(status => { if (status === 'SUBSCRIBED') cb() })
+      return () => { void client().removeChannel(channel) }
+    }
+  }
+}
+
+function devApi(base: string): Api {
+  const STORE = 'hc.devUser'
+  const listeners = new Set<() => void>()
+  const user = (): { id: string; anon: boolean } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
+  const become = (id: string, anon: boolean) => {
+    localStorage.setItem(STORE, JSON.stringify({ id, anon }))
+    listeners.forEach(cb => cb())
+  }
+
+  async function post<T>(path: string, body: unknown, headers: Record<string, string> = {}) {
+    let res: Response
+    try {
+      res = await fetch(base + path, {
+        method: 'POST', signal: AbortSignal.timeout(TIMEOUT),
+        headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body)
+      })
+    } catch {
+      throw new AppError('OFFLINE')
+    }
+    const json = await res.json()
+    if (!res.ok) throw authError({ message: json.message, status: res.status, code: json.code })
+    return json as T
+  }
+
+  const email = (action: 'signUp' | 'signIn') => async (email: string, password: string) => {
+    const { userId } = await post<{ userId: string }>('/auth', { action, email, password })
+    become(userId, false)
+  }
+
+  return {
+    async rpc<T>(name: string, args: Record<string, unknown> = {}) {
+      const u = user()
+      return post<T>(`/rpc/${name}`, args, u ? { 'x-dev-user': u.id, 'x-dev-anon': String(u.anon) } : {})
+    },
+    userId: async () => user()?.id ?? null,
+    async signInAnonymously() {
+      if (!user()) become(crypto.randomUUID(), true)
+    },
+    signUp: email('signUp'),
+    signIn: email('signIn'),
+    onAuthChange(cb) {
+      listeners.add(cb)
+      return () => { listeners.delete(cb) }
+    },
+    onChanged(syncKey, cb) {
+      const source = new EventSource(`${base}/events?topic=${encodeURIComponent(`house:${syncKey}`)}`)
+      source.onopen = () => cb()
+      source.addEventListener('changed', () => cb())
+      return () => source.close()
+    }
+  }
+}
+
+export const api: Api = devUrl ? devApi(devUrl) : supabaseApi()

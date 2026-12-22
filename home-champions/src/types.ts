@@ -1,0 +1,83 @@
+// The shape of get_state(): migrations 001 (base), 002 (parentUntil) and app.state_extra in 006.
+
+export type Role = 'child' | 'parent'
+export type MemberStatus = 'pending' | 'active' | 'rejected' | 'removed'
+
+export type Me = {
+  id: string; name: string; role: Role; status: 'active'; isOwner: boolean
+  /** When the parent area locks again; null while locked. */
+  parentUntil: string | null
+}
+
+export type Household = {
+  id: string; name: string; syncKey: string
+  /** HH:MM, Israel time. */
+  remindOpenAt: string; remindMineAt: string
+  /** Sent to the owner only. */
+  joinCode?: string
+}
+
+/** Active members; the owner also gets the pending ones, who have no role yet. */
+export type Member = { id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean }
+
+export type TaskStatus = 'open' | 'claimed' | 'submitted' | 'buyout_requested' | 'with_parent' | 'done' | 'cancelled'
+
+export type Task = {
+  id: string; choreId: string; name: string; icon: string; category: string
+  personalValue: number; groupValue: number; buyoutPrice: number
+  status: TaskStatus; assigneeId: string | null; assignedByParent: boolean
+  /** Why a parent sent it back. */
+  note: string | null
+  submittedAt: string | null
+}
+
+export type PrizeKind = 'personal' | 'family'
+export type Prize = { id: string; name: string; icon: string; kind: PrizeKind; price: number }
+
+export type Purchase = {
+  id: string; prizeId: string; name: string; icon: string; kind: PrizeKind; price: number
+  requestedBy: string; status: 'proposed' | 'to_give' | 'given' | 'cancelled'; createdAt: string
+  /** Ids of the members who said yes. */
+  votes: string[]
+}
+
+export type Rank = { memberId: string; coins: number }
+
+export type Titles = {
+  weekStart: string
+  /** A null category is the title for the most tasks of any kind. */
+  items: { category: string | null; memberId: string }[]
+}
+
+export type Chore = {
+  id: string; name: string; icon: string; category: string
+  personalValue: number; groupValue: number; buyoutPrice: number
+  recurrence: 'once' | 'daily' | 'weekdays'
+  /** 0 is Sunday. */
+  weekdays: number[]
+}
+
+export type ActiveState = {
+  me: Me
+  household: Household
+  members: Member[]
+  tasks: Task[]
+  balances: { personal: Record<string, number>; group: number }
+  prizes: Prize[]
+  purchases: Purchase[]
+  rankings: { week: Rank[]; total: Rank[] }
+  titles: Titles | null
+  /** Sent to parents only. */
+  chores?: Chore[]
+}
+
+/** For someone with no home, or not (or no longer) let into one. */
+export type OutsideState = { me: null | { status: Exclude<MemberStatus, 'active'> } }
+
+export type State = ActiveState | OutsideState
+
+export const isActive = (s: State): s is ActiveState => s.me?.status === 'active'
+
+/** BUSY: an identical call was still running, so this one was dropped. */
+export type ActResult = { ok: true; value: unknown } | { ok: false; code: string }
+export type Act = (name: string, args?: Record<string, unknown>) => Promise<ActResult>

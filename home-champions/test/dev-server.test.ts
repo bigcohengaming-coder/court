@@ -1,0 +1,67 @@
+import { randomUUID } from 'node:crypto'
+import { request } from 'node:http'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { startDevServer } from './dev-server.ts'
+
+let server: Awaited<ReturnType<typeof startDevServer>>
+beforeAll(async () => { server = await startDevServer({ port: 0, pgUrl: process.env.HC_PG_URL }) })
+afterAll(() => server.close())
+
+const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+  const res = await fetch(server.url + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body)
+  })
+  return { status: res.status, body: await res.json() as any }
+}
+const as = (id: string, anon = false) => ({ 'x-dev-user': id, 'x-dev-anon': String(anon) })
+const openHome = (id: string, anon = false) =>
+  post('/rpc/create_household', { p_name: 'הבית', p_owner_name: 'אמא', p_pin: '1234' }, as(id, anon))
+
+describe('dev server', () => {
+  it('runs RPCs as the calling user and reports the raised code', async () => {
+    const id = randomUUID()
+    expect((await openHome(id)).status).toBe(200)
+    expect((await post('/rpc/get_state', {}, as(id))).body.me.name).toBe('אמא')
+    expect(await openHome(id)).toEqual({ status: 400, body: { message: 'BAD_STATE' } })
+    expect((await openHome(randomUUID(), true)).body).toEqual({ message: 'NOT_ALLOWED' })
+    expect((await post('/rpc/get_state', {})).status).toBe(400)
+  })
+
+  it('sends the home\'s changes to its listeners', async () => {
+    const id = randomUUID()
+    await openHome(id)
+    const { syncKey } = (await post('/rpc/get_state', {}, as(id))).body.household
+    const abort = new AbortController()
+    const res = await fetch(`${server.url}/events?topic=house:${syncKey}`, { signal: abort.signal })
+    const reader = res.body!.getReader()
+    await post('/rpc/parent_unlock', { p_pin: '1234' }, as(id))
+    let text = ''
+    while (!text.includes('event: changed')) text += new TextDecoder().decode((await reader.read()).value)
+    abort.abort()
+  })
+
+  it('keeps accounts for email sign-in', async () => {
+    const account = { email: 'a@example.com', password: 'secret1' }
+    const made = await post('/auth', { action: 'signUp', ...account })
+    expect(await post('/auth', { action: 'signIn', ...account })).toEqual(made)
+    expect((await post('/auth', { action: 'signUp', ...account })).body.code).toBe('user_already_exists')
+    expect((await post('/auth', { action: 'signIn', ...account, password: 'other12' })).body.code).toBe('invalid_credentials')
+  })
+
+  it('runs set-up SQL and resets to empty', async () => {
+    await openHome(randomUUID())
+    const count = async () => (await post('/test/sql', { sql: 'select count(*)::int n from households' })).body[0].n
+    expect(await count()).toBeGreaterThan(0)
+    await post('/test/reset', {})
+    expect(await count()).toBe(0)
+  })
+
+  it('refuses other web sites and other host names', async () => {
+    const foreign = await post('/test/sql', { sql: 'select 1' }, { origin: 'https://example.com' })
+    expect(foreign.status).toBe(403)
+    // A name of someone's own pointing at 127.0.0.1. fetch will not set Host, so go lower.
+    const status = await new Promise(resolve =>
+      request(server.url + '/test/reset', { method: 'POST', headers: { host: 'example.com' } }, r => resolve(r.statusCode)).end())
+    expect(status).toBe(403)
+  })
+})

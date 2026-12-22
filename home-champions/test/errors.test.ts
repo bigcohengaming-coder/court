@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { AppError, messageFor, toAppError } from '../src/errors'
+
+const copy = {
+  NOT_ALLOWED: 'אין לך הרשאה לפעולה הזאת.',
+  NOT_ENOUGH_COINS: 'אין מספיק מטבעות.',
+  TASK_TAKEN: 'מישהו כבר לקח את המטלה הזאת.',
+  PARENT_LOCKED: 'אזור ההורים ננעל. צריך להזין שוב את הקוד.',
+  BAD_STATE: 'זה כבר השתנה. רעננו ונסו שוב.',
+  BAD_INPUT: 'משהו בפרטים לא תקין. בדקו ונסו שוב.',
+  OFFLINE: 'אין חיבור לאינטרנט. נסו שוב.',
+  BAD_CODE: 'הקוד לא נכון או שפג תוקפו.',
+  TOO_MANY: 'יותר מדי ניסיונות. נסו שוב בעוד שעה.',
+  BAD_PIN: 'הקוד הסודי לא נכון.',
+  BLOCKED: 'יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.'
+}
+
+describe('messageFor', () => {
+  it.each(Object.entries(copy))('%s has its Hebrew message', (code, text) => {
+    expect(messageFor(code)).toBe(text)
+  })
+  it('falls back to a general message', () => {
+    for (const code of ['UNKNOWN', 'whatever', '', 'toString'])
+      expect(messageFor(code)).toBe('משהו השתבש. נסו שוב.')
+  })
+})
+
+describe('toAppError', () => {
+  it('keeps the codes the database raises', () => {
+    expect(toAppError('TASK_TAKEN').code).toBe('TASK_TAKEN')
+    expect(toAppError('PARENT_LOCKED', 400)).toBeInstanceOf(AppError)
+  })
+  it.each(['TypeError: Failed to fetch', 'TypeError: Load failed',
+    'TypeError: NetworkError when attempting to fetch resource.', 'TimeoutError: signal timed out'])(
+    'reads "%s" as offline', message => expect(toAppError(message).code).toBe('OFFLINE'))
+  it('reads a request that got no answer as offline', () => {
+    expect(toAppError('', 0).code).toBe('OFFLINE')
+  })
+  it('hides everything else', () => {
+    expect(toAppError('duplicate key value violates unique constraint', 409).code).toBe('UNKNOWN')
+  })
+})

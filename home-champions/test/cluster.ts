@@ -33,7 +33,11 @@ const STUBS = `
   create schema realtime;
   create table realtime.sent (payload jsonb, event text, topic text, private boolean);
   create function realtime.send(payload jsonb, event text, topic text, private boolean default true)
-    returns void language sql as $$ insert into realtime.sent values (payload, event, topic, private) $$;
+    returns void language sql as $$
+      insert into realtime.sent values (payload, event, topic, private);
+      -- For test/dev-server.ts, which passes it on to the browsers.
+      select pg_notify('realtime', json_build_object('topic', topic, 'event', event)::text);
+    $$;
   grant usage on schema public, auth, extensions to anon, authenticated, service_role;
   -- Supabase opens everything created in public by default. Our migrations must close it again.
   alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
