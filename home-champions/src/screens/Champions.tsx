@@ -19,10 +19,10 @@ function LatestTitles({ titles, state: { me, members } }: { titles: Titles | nul
     <Section title="התארים האחרונים">
       {titles && <p class="quiet">לשבוע {weekDates(titles.weekStart)}</p>}
       {categories.map(category => {
-        const name = category === null ? 'אלוף המטלות' : `אלופי ${category}`
         const winners = titles!.items.filter(t => t.category === category)
+        const name = `${winners.length > 1 ? 'אלופי' : 'אלוף'} ${category ?? 'המטלות'}`
         return (
-          <article key={name} class={`card title-card${winners.some(w => w.memberId === me.id) ? ' me' : ''}`} aria-label={name}>
+          <article key={category ?? ''} class={`card title-card${winners.some(w => w.memberId === me.id) ? ' me' : ''}`} aria-label={name}>
             <span class="icon" aria-hidden="true">{category === null ? '🏆' : '🏅'}</span>
             <div>
               <h3><bdi>{name}</bdi></h3>

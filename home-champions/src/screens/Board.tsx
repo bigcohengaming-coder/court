@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
-import { Balances, Button, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
+import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
 /** A child's own tasks, the ones to act on first. */
 const MINE_ORDER: TaskStatus[] = ['claimed', 'buyout_requested', 'submitted', 'with_parent']
@@ -32,25 +32,25 @@ function MyTask({ task, balance, act, onBuyout }: { task: Task; balance: number;
   return (
     <TaskCard task={task}>
       {task.status === 'claimed' && <>
-        {task.assignedByParent && <p class="quiet">ביקשו ממך מההורים</p>}
+        {task.assignedByParent && <p class="quiet">ההורים ביקשו ממך</p>}
         {task.note !== null && (
           <p class="note"><strong>כמעט! עוד משהו קטן:</strong> <bdi>{task.note}</bdi></p>
         )}
         <div class="actions stack">
           <Button onClick={on('submit_task')}>בוצע!</Button>
           <Button variant="plain" disabled={short > 0} onClick={onBuyout}>
-            שההורה יעשה: <span class="nowrap"><bdi>{task.buyoutPrice}</bdi> 🪙</span>
+            שההורה יעשה: <span class="nowrap"><bdi>{task.buyoutPrice}</bdi> <CoinIcon kind="coin" /></span>
           </Button>
         </div>
-        {short > 0 && <Missing amount={short} icon="🪙" />}
+        {short > 0 && <Missing amount={short} kind="coin" />}
         {!task.assignedByParent && <button type="button" class="link" onClick={on('release_task')}>להחזיר ללוח</button>}
       </>}
-      {task.status === 'submitted' && <p class="status">⏳ מחכה לאישור הורה</p>}
+      {task.status === 'submitted' && <p class="status"><span aria-hidden="true">⏳</span> מחכה לאישור הורה</p>}
       {task.status === 'buyout_requested' && <>
-        <p class="status">🤝 ביקשת שהורה יעשה</p>
+        <p class="status"><span aria-hidden="true">🤝</span> ביקשת שהורה יעשה</p>
         <div class="actions"><Button variant="plain" onClick={on('cancel_buyout')}>לבטל את הבקשה</Button></div>
       </>}
-      {task.status === 'with_parent' && <p class="status">✅ הורה עושה את זה</p>}
+      {task.status === 'with_parent' && <p class="status"><span aria-hidden="true">✅</span> הורה עושה את זה</p>}
     </TaskCard>
   )
 }
@@ -137,7 +137,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
         onClose={() => setBuying(null)} onConfirm={() => act('request_buyout', { p_task_id: buyout!.id })}>
         {buyout && <>
           <p><bdi>{buyout.name}</bdi></p>
-          <p>המחיר: <span class="nowrap"><bdi>{buyout.buyoutPrice}</bdi> 🪙.</span> אחרי שהורה יסכים, יישארו לך <span class="nowrap"><bdi>{balance - buyout.buyoutPrice}</bdi> 🪙.</span></p>
+          <p>המחיר: <span class="nowrap"><bdi>{buyout.buyoutPrice}</bdi> <CoinIcon kind="coin" />.</span> אחרי שהורה יסכים, יישארו לך <span class="nowrap"><bdi>{balance - buyout.buyoutPrice}</bdi> <CoinIcon kind="coin" />.</span></p>
           <p>על המטלה הזאת לא מקבלים מטבעות, לא אישיים ולא לקופה.</p>
         </>}
       </ConfirmDialog>

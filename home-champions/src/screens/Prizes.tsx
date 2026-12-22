@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import type { Act, ActiveState, Prize, Purchase } from '../types'
-import { Balances, Button, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
+import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
 type CardProps = {
   prize: Prize
@@ -27,9 +27,9 @@ function PrizeCard({ prize, have, buy, proposed, onBuy }: CardProps) {
           aria-label="כמה כבר נאסף" />
       )}
       {proposed
-        ? <p class="status">🗳️ בהצבעה עכשיו, למעלה</p>
+        ? <p class="status"><span aria-hidden="true">🗳️</span> בהצבעה עכשיו, למעלה</p>
         : <>
-          {short > 0 && <Missing amount={short} icon={family ? '💎' : '🪙'} />}
+          {short > 0 && <Missing amount={short} kind={family ? 'gem' : 'coin'} />}
           {buy && <div class="actions"><Button disabled={short > 0} onClick={onBuy}>{buy}</Button></div>}
         </>}
     </article>
@@ -51,10 +51,10 @@ function Proposal({ purchase, state, act, onNo }: { purchase: Purchase; state: A
         <Gems amount={purchase.price} />
       </div>
       <p class="quiet">הצעה של <Name members={members} id={purchase.requestedBy} />. קונים רק אם כולם בעד.</p>
-      <p data-testid="yes">✅ בעד: {names(yes)}</p>
-      <p data-testid="waiting">⏳ עוד לא הצביעו: {names(waiting)}</p>
+      {yes.length > 0 && <p data-testid="yes"><span aria-hidden="true">✅</span> בעד: {names(yes)}</p>}
+      <p data-testid="waiting"><span aria-hidden="true">⏳</span> עוד לא הצביעו: {names(waiting)}</p>
       {balances.group < purchase.price && (
-        <p class="missing">אין כרגע מספיק 💎 בקופה. אם לא יהיו מספיק באישור האחרון, ההצעה תתבטל.</p>
+        <p class="missing">אין כרגע מספיק <CoinIcon kind="gem" /> בקופה. אם לא יהיו מספיק באישור האחרון, ההצעה תתבטל.</p>
       )}
       {me.role === 'child' && (purchase.votes.includes(me.id)
         ? <p class="status">ההצבעה שלך נרשמה. מחכים לשאר.</p>
@@ -137,9 +137,9 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
         {buy && <>
           <p><span aria-hidden="true">{buy.icon}</span> <bdi>{buy.name}</bdi></p>
           {buy.kind === 'personal'
-            ? <p>המחיר: <span class="nowrap"><bdi>{buy.price}</bdi> 🪙.</span> יישארו לך <span class="nowrap"><bdi>{balance - buy.price}</bdi> 🪙.</span></p>
+            ? <p>המחיר: <span class="nowrap"><bdi>{buy.price}</bdi> <CoinIcon kind="coin" />.</span> יישארו לך <span class="nowrap"><bdi>{balance - buy.price}</bdi> <CoinIcon kind="coin" />.</span></p>
             : <p>
-              המחיר: <bdi>{buy.price}</bdi> 💎 מהקופה. {onlyChild
+              המחיר: <span class="nowrap"><bdi>{buy.price}</bdi> <CoinIcon kind="gem" /></span> מהקופה. {onlyChild
                 ? 'הקנייה מתבצעת מיד.'
                 : 'ההצעה היא כבר האישור שלך. הקנייה תתבצע רק אחרי שכל הילדים יאשרו.'}
             </p>}
@@ -149,7 +149,7 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
       <ConfirmDialog open={refused !== undefined} onClose={() => setRefusing(null)}
         title="לבטל את ההצעה?" confirm="לבטל את ההצעה" variant="danger"
         onConfirm={() => act('vote_prize', { p_purchase_id: refused!.id, p_yes: false })}>
-        {refused && <p>״לא הפעם״ מבטל את ההצעה של <bdi>{refused.name}</bdi> לכולם.</p>}
+        {refused && <p>״לא הפעם״ מבטל את ההצעה לקנות את <bdi>{refused.name}</bdi> לכולם.</p>}
       </ConfirmDialog>
     </>
   )

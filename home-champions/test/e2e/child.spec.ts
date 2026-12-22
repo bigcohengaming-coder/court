@@ -12,18 +12,24 @@ async function open(page: Page, who: Person, tab = 'board') {
   await expect(page.getByRole('navigation', { name: 'ניווט ראשי' })).toBeVisible()
 }
 
-test('take, finish and get paid', async ({ page, request }) => {
+/** Counts the coin pops from the next page load on. Returns a reader of the count. */
+async function countPops(page: Page) {
   await page.addInitScript(() => {
     ;(window as any).pops = 0
     addEventListener('animationstart', e => { if ((e as AnimationEvent).animationName === 'pop') (window as any).pops++ }, true)
   })
+  return () => page.evaluate(() => (window as any).pops as number)
+}
+
+test('take, finish and get paid', async ({ page, request }) => {
+  const pops = await countPops(page)
   const home = await makeHome(request)
   const task = await home.addTask({ name: 'קיפול כביסה' })
   await home.give(3, home.kids[0])
   await open(page, home.kids[0])
   await expect(page.getByRole('heading', { name: 'שלום, נועה' })).toBeVisible()
   await expect(balances(page)).toContainText('3 🪙')
-  expect(await page.evaluate(() => (window as any).pops)).toBe(0)
+  expect(await pops()).toBe(0)
 
   await region(page, 'פנויות בלוח').getByRole('button', { name: 'אני על זה!' }).click()
   const mine = region(page, 'המטלות שלי')
@@ -33,7 +39,7 @@ test('take, finish and get paid', async ({ page, request }) => {
   await home.owner.rpc('approve_task', { p_task_id: task })
   await expect(balances(page)).toContainText('13 🪙', { timeout: 5000 })
   await expect(balances(page)).toContainText('5 💎')
-  await expect.poll(() => page.evaluate(() => (window as any).pops)).toBeGreaterThan(0)
+  await expect.poll(pops).toBeGreaterThan(0)
 
   const done = page.getByText('מה שהושלם בשבוע האחרון (1)')
   await expect(card(page, 'קיפול כביסה')).toBeHidden()
@@ -86,10 +92,14 @@ test('buyout button shows the price and asks for confirmation', async ({ page, r
   await expect(dear).toContainText('חסרים עוד 55 🪙')
 
   const buy = card(page, 'שטיפת כלים').getByRole('button', { name: /שההורה יעשה: 20/ })
+  await expect(buy).toHaveAccessibleName('שההורה יעשה: 20 מטבעות אישיים')
+  await expect(dear).toContainText('מטבעות אישיים', { useInnerText: false })
+  await expect(dear.locator('.missing .sr-only')).toHaveText('מטבעות אישיים')
   await buy.click()
   await expect(dialog(page)).toContainText('20 🪙')
   await expect(dialog(page)).toContainText('יישארו לך 25 🪙')
   await expect(dialog(page)).toContainText('לא מקבלים מטבעות')
+  await expect(dialog(page).locator('.sr-only')).toHaveText(['מטבעות אישיים', 'מטבעות אישיים'])
   await dialog(page).getByRole('button', { name: 'חזרה' }).click()
   await expect(dialog(page)).toBeHidden()
   await expect(card(page, 'שטיפת כלים').getByRole('button', { name: 'בוצע!' })).toBeVisible()
@@ -154,6 +164,7 @@ test('a family proposal shows who has approved, and a no asks first', async ({ p
   await expect(vote.getByTestId('waiting')).toContainText('איתי')
   await expect(vote.getByTestId('waiting')).toContainText('מיה')
 
+  await expect(vote.getByRole('button', { name: 'אני בעד' })).toBeVisible()
   await vote.getByRole('button', { name: 'אני בעד' }).click()
   await expect(vote.getByTestId('yes')).toContainText('איתי')
   await expect(vote.getByRole('button')).toHaveCount(0)
@@ -179,14 +190,15 @@ test('champions: titles, and the ranking for the week and for all time', async (
   await home.give(7, mia)
   await home.sql(`with h as (select household_id as id from public.members limit 1)
     insert into public.week_results (household_id, week_start) select id, app.week_of(now()) - 7 from h`)
-  for (const [kid, category] of [[noa, null], [noa, 'כביסה'], [itay, 'כביסה']] as const)
+  for (const [kid, category] of [[noa, null], [noa, 'כביסה'], [itay, 'כביסה'], [mia, 'מטבח']] as const)
     await home.sql(`insert into public.titles (household_id, week_start, category, member_id)
       select household_id, app.week_of(now()) - 7, $2, id from public.members where id = $1`, [kid.memberId, category])
   await open(page, mia, 'champions')
 
   const titles = region(page, 'התארים האחרונים')
-  await expect(titles.getByRole('article', { name: 'אלוף המטלות' })).toContainText('נועה')
-  await expect(titles.getByRole('article', { name: 'אלופי כביסה' })).toContainText('איתי')
+  await expect(titles.getByRole('article', { name: 'אלוף המטלות', exact: true })).toContainText('נועה')
+  await expect(titles.getByRole('article', { name: 'אלופי כביסה', exact: true })).toContainText('איתי')
+  await expect(titles.getByRole('article', { name: 'אלוף מטבח', exact: true })).toContainText('מיה')
 
   const rows = region(page, 'הדירוג').getByRole('listitem')
   await expect(page.getByRole('button', { name: 'השבוע' })).toHaveAttribute('aria-pressed', 'true')
@@ -259,4 +271,152 @@ test('a parent sees the screens with nothing to claim, buy or vote on', async ({
   await expect(region(page, 'הצבעה משפחתית')).toBeVisible()
   await expect(card(page, 'משקה ריבר')).toBeVisible()
   await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+})
+
+test('tied winners of most tasks are named in the plural', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await home.sql(`insert into public.week_results (household_id, week_start)
+    select household_id, app.week_of(now()) - 7 from public.members limit 1`)
+  for (const kid of home.kids.slice(0, 2))
+    await home.sql(`insert into public.titles (household_id, week_start, category, member_id)
+      select household_id, app.week_of(now()) - 7, null, id from public.members where id = $1`, [kid.memberId])
+  await open(page, home.kids[0], 'champions')
+  await expect(page.getByRole('article', { name: 'אלופי המטלות', exact: true })).toContainText('איתי')
+})
+
+test('a changed price does not pop, a balance that rose does', async ({ page, request }) => {
+  const pops = await countPops(page)
+  const home = await makeHome(request)
+  const prize = await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 30 })
+  await open(page, home.kids[0], 'prizes')
+  await expect(card(page, 'משקה ריבר')).toContainText('30 🪙')
+  await home.owner.rpc('save_prize', { p: { id: prize, name: 'משקה ריבר', icon: '🥤', kind: 'personal', price: 40 } })
+  await expect(card(page, 'משקה ריבר')).toContainText('40 🪙')
+  // Time for an animation that should not be there to start.
+  await page.waitForTimeout(300)
+  expect(await pops()).toBe(0)
+
+  await home.give(5, home.kids[0])
+  await home.owner.rpc('save_prize', { p: { id: prize, name: 'משקה ריבר', icon: '🥤', kind: 'personal', price: 41 } })
+  await expect(balances(page)).toContainText('5 🪙')
+  await expect.poll(pops).toBe(1)
+})
+
+test('one missing coin or gem is said in words', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await home.addPrize({ name: 'יוגורט', kind: 'personal', price: 10 })
+  await home.addPrize({ name: 'ערב סרט', kind: 'family', price: 50 })
+  await home.give(9, home.kids[0])
+  await home.give(49)
+  await open(page, home.kids[0], 'prizes')
+  await expect(card(page, 'יוגורט')).toContainText('חסר עוד מטבע אחד 🪙')
+  await expect(card(page, 'ערב סרט')).toContainText('חסר עוד יהלום אחד 💎')
+})
+
+test('a balance below zero is shown as it is', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const task = await home.addTask({ name: 'שטיפת כלים', buyoutPrice: 20 })
+  await noa.rpc('claim_task', { p_task_id: task })
+  await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 20 })
+  await home.give(-5, noa)
+  await open(page, noa)
+  await expect(balances(page)).toContainText('-5 🪙')
+  await expect(card(page, 'שטיפת כלים').getByRole('button', { name: /שההורה יעשה/ })).toBeDisabled()
+  await expect(card(page, 'שטיפת כלים')).toContainText('חסרים עוד 25 🪙')
+  await page.getByRole('link', { name: 'היכל הפרסים' }).click()
+  await expect(card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' })).toBeDisabled()
+  await expect(card(page, 'משקה ריבר')).toContainText('חסרים עוד 25 🪙')
+  await expect(card(page, 'משקה ריבר').getByRole('progressbar')).toHaveAttribute('value', '0')
+})
+
+test('a task that a parent is doing', async ({ page, request, browser }) => {
+  const home = await makeHome(request)
+  const [noa, itay] = home.kids
+  const task = await home.addTask({ name: 'שטיפת כלים', buyoutPrice: 20 })
+  await noa.rpc('claim_task', { p_task_id: task })
+  await home.give(20, noa)
+  await noa.rpc('request_buyout', { p_task_id: task })
+  await home.owner.rpc('decide_buyout', { p_task_id: task, p_accept: true })
+  await open(page, noa)
+  await expect(card(page, 'שטיפת כלים')).toContainText('הורה עושה את זה')
+  await expect(card(page, 'שטיפת כלים').getByRole('button')).toHaveCount(0)
+
+  const other = await phoneOf(browser, itay)
+  await other.goto('/')
+  await expect(region(other, 'מה האחרים עושים')).toContainText('הורה עושה')
+
+  await home.owner.rpc('finish_parent_task', { p_task_id: task })
+  await page.getByText('מה שהושלם בשבוע האחרון (1)').click()
+  await expect(page.locator('details')).toContainText('הורה עשה, לבקשת נועה')
+})
+
+test('a dialog closes when its task or prize can no longer be acted on', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay] = home.kids
+  const task = await home.addTask({ name: 'שטיפת כלים', buyoutPrice: 20 })
+  await noa.rpc('claim_task', { p_task_id: task })
+  const prize = await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 20 })
+  await home.give(30, noa)
+
+  await open(page, noa)
+  await card(page, 'שטיפת כלים').getByRole('button', { name: /שההורה יעשה/ }).click()
+  await expect(dialog(page)).toBeVisible()
+  await home.owner.rpc('assign_task', { p_task_id: task, p_member_id: itay.memberId })
+  await expect(dialog(page)).toBeHidden()
+
+  await page.getByRole('link', { name: 'היכל הפרסים' }).click()
+  await card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' }).click()
+  await expect(dialog(page)).toBeVisible()
+  await home.owner.rpc('archive_prize', { p_id: prize })
+  await expect(dialog(page)).toBeHidden()
+})
+
+test('at 320px, an open dialog and long title names stay on the screen', async ({ page, request }) => {
+  const home = await fullHome(request)
+  const [a] = home.kids
+  // As long as a category can be, with nowhere to break.
+  const category = 'ק'.repeat(30)
+  await home.sql(`insert into public.week_results (household_id, week_start)
+    select household_id, app.week_of(now()) - 7 from public.members limit 1`)
+  for (const [kid, c] of [[a, category], [home.kids[1], 'כביסה ארוכה מאוד של כל הבית'], [home.kids[2], category]] as const)
+    await home.sql(`insert into public.titles (household_id, week_start, category, member_id)
+      select household_id, app.week_of(now()) - 7, $2, id from public.members where id = $1`, [kid.memberId, c])
+  await home.give(100000, a)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await open(page, a, 'champions')
+  await expect(page.getByRole('article', { name: `אלופי ${category}` })).toBeVisible()
+  expect(await faults(page)).toEqual({ wide: 0, small: [] })
+
+  const fits = async () => {
+    await expect(dialog(page)).toBeVisible()
+    expect(await faults(page)).toEqual({ wide: 0, small: [] })
+    expect(await dialog(page).evaluate(d => {
+      const { left, right, top, bottom } = d.getBoundingClientRect()
+      return d.scrollWidth <= d.clientWidth && left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+    })).toBe(true)
+    await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  }
+  await page.goto('/?tab=board')
+  await card(page, 'קיפול וסידור כל הכביסה של כל המשפחה 1').getByRole('button', { name: /שההורה יעשה/ }).click()
+  await fits()
+  await page.goto('/?tab=prizes')
+  await card(page, 'יוגורט קפוא עם כל התוספות שיש בעולם').getByRole('button', { name: 'לקנות' }).click()
+  await fits()
+  await region(page, 'הצבעה משפחתית').getByRole('button', { name: 'לא הפעם' }).click()
+  await fits()
+})
+
+test('a proposal with no yes left shows no empty yes line', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay] = home.kids
+  const pizza = await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
+  await home.give(150)
+  await noa.rpc('propose_prize', { p_prize_id: pizza })
+  // Leaving takes the proposer's vote along.
+  await home.owner.rpc('remove_member', { p_member_id: noa.memberId })
+  await open(page, itay, 'prizes')
+  const vote = region(page, 'הצבעה משפחתית')
+  await expect(vote.getByTestId('waiting')).toContainText('איתי')
+  await expect(vote.getByTestId('yes')).toHaveCount(0)
 })

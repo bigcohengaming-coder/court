@@ -13,34 +13,51 @@ export function Button({ variant = 'go', type = 'button', ...rest }: ButtonProps
   return <button {...rest} type={type} class={`button button-${variant}`} />
 }
 
-/** True for a moment after the number goes up. */
-function useRose(amount: number) {
+const KINDS = {
+  coin: { emoji: '🪙', label: 'מטבעות אישיים', one: 'מטבע' },
+  gem: { emoji: '💎', label: 'מטבעות קבוצתיים', one: 'יהלום' }
+}
+export type CoinKind = keyof typeof KINDS
+
+/** The picture of a kind of coin, named for a screen reader. */
+export const CoinIcon = ({ kind }: { kind: CoinKind }) => (
+  <>
+    <span aria-hidden="true">{KINDS[kind].emoji}</span>
+    <span class="sr-only"> {KINDS[kind].label}</span>
+  </>
+)
+
+/** True for a moment after the number goes up, if it is one to watch. */
+function useRose(amount: number, watch: boolean) {
   const before = useRef(amount)
   const [rose, setRose] = useState(false)
   useEffect(() => {
-    if (amount > before.current) setRose(true)
+    if (watch && amount > before.current) setRose(true)
     before.current = amount
   }, [amount])
   return [rose, () => setRose(false)] as const
 }
 
-function Amount({ kind, icon, label, amount }: { kind: string; icon: string; label: string; amount: number }) {
-  const [rose, done] = useRose(amount)
+type AmountProps = {
+  amount: number
+  /** Set for a balance, so that it pops when it rises. Not for prices or values. */
+  pops?: boolean
+}
+
+function Amount({ kind, amount, pops = false }: AmountProps & { kind: CoinKind }) {
+  const [rose, done] = useRose(amount, pops)
   return (
     <span class={`amount amount-${kind}${rose ? ' pop' : ''}`} onAnimationEnd={done}>
-      <bdi>{amount}</bdi> <span aria-hidden="true">{icon}</span>
-      <span class="sr-only"> {label}</span>
+      <bdi>{amount}</bdi> <CoinIcon kind={kind} />
     </span>
   )
 }
 
 /** Personal coins. */
-export const Coins = ({ amount }: { amount: number }) =>
-  <Amount kind="coin" icon="🪙" label="מטבעות אישיים" amount={amount} />
+export const Coins = (props: AmountProps) => <Amount kind="coin" {...props} />
 
 /** Group coins. */
-export const Gems = ({ amount }: { amount: number }) =>
-  <Amount kind="gem" icon="💎" label="מטבעות קבוצתיים" amount={amount} />
+export const Gems = (props: AmountProps) => <Amount kind="gem" {...props} />
 
 type ToastMessage = { id: number; text: string } | null
 
@@ -96,10 +113,14 @@ export function Section({ title, class: extra = '', children }: { title: string;
 export const Name = ({ members, id }: { members: Member[]; id: string | null }) =>
   <bdi>{members.find(m => m.id === id)?.name ?? 'מי שכבר לא בבית'}</bdi>
 
-export function Missing({ amount, icon }: { amount: number; icon: '🪙' | '💎' }) {
+export function Missing({ amount, kind }: { amount: number; kind: CoinKind }) {
+  const { emoji, one } = KINDS[kind]
   return (
     <p class="missing">
-      {amount === 1 ? `חסר עוד ${icon} אחד` : <>חסרים עוד <bdi>{amount}</bdi> {icon}</>}
+      {amount === 1
+        // The word names the coin here, so the picture is only for the eye.
+        ? <>חסר עוד {one} אחד <span aria-hidden="true">{emoji}</span></>
+        : <>חסרים עוד <bdi>{amount}</bdi> <CoinIcon kind={kind} /></>}
     </p>
   )
 }
@@ -109,10 +130,10 @@ export function Balances({ state: { me, members, balances } }: { state: ActiveSt
   const children = members.filter(m => m.role === 'child' && m.status === 'active')
   return (
     <section class="balances" aria-label="היתרות">
-      {me.role === 'child' && <p>שלי <Coins amount={balances.personal[me.id] ?? 0} /></p>}
-      <p>קופה <Gems amount={balances.group} /></p>
+      {me.role === 'child' && <p>שלי <Coins pops amount={balances.personal[me.id] ?? 0} /></p>}
+      <p>קופה <Gems pops amount={balances.group} /></p>
       {me.role === 'parent' && children.map(c =>
-        <p key={c.id}><bdi>{c.name}</bdi> <Coins amount={balances.personal[c.id] ?? 0} /></p>)}
+        <p key={c.id}><bdi>{c.name}</bdi> <Coins pops amount={balances.personal[c.id] ?? 0} /></p>)}
     </section>
   )
 }
