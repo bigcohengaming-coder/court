@@ -71,7 +71,7 @@ test('the first screen offers to join, to open a home, and two ways back in', as
   await expect(page.getByRole('heading', { name: 'אלופי הבית' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'מצטרפים לבית' })).toHaveClass(/button-go/)
   await expect(page.getByRole('button', { name: 'פותחים בית חדש' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'יש לי קוד כניסה לטלפון חדש' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'יש לי קוד כניסה' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'כניסה להורה שפתח את הבית' })).toBeVisible()
   // The phone's back button returns here from a form.
   await page.getByRole('button', { name: 'מצטרפים לבית' }).click()
@@ -257,7 +257,7 @@ test('a login code moves to a new phone', async ({ page, browser }) => {
 
   const fresh = await newPhone(browser)
   await fresh.goto('/')
-  await fresh.getByRole('button', { name: 'יש לי קוד כניסה לטלפון חדש' }).click()
+  await fresh.getByRole('button', { name: 'יש לי קוד כניסה' }).click()
   await fresh.getByLabel('קוד כניסה').fill(loginCode)
   await fresh.getByRole('button', { name: 'להיכנס' }).click()
   await expect(board(fresh)).toBeVisible()
@@ -282,7 +282,7 @@ test('Android offers to install, without blocking', async ({ page }) => {
 async function expectInstallFirst(page: Page) {
   await expect(page.getByRole('heading', { name: 'קודם מוסיפים למסך הבית' })).toBeVisible()
   await expect(page.getByText('הוספה למסך הבית', { exact: false }).first()).toBeVisible()
-  for (const name of ['מצטרפים לבית', 'פותחים בית חדש', 'יש לי קוד כניסה לטלפון חדש', 'כניסה להורה שפתח את הבית'])
+  for (const name of ['מצטרפים לבית', 'פותחים בית חדש', 'יש לי קוד כניסה', 'כניסה להורה שפתח את הבית'])
     await expect(page.getByRole('button', { name })).toHaveCount(0)
   await expect(page.locator('form')).toHaveCount(0)
 }

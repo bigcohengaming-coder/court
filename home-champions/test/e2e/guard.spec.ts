@@ -13,6 +13,9 @@ async function open(page: Page, who: Person, tab: string) {
   await expect(page.getByRole('navigation', { name: 'ניווט ראשי' })).toBeVisible()
 }
 
+/** Until a list that has just appeared takes taps. */
+const settle = (page: Page) => page.waitForTimeout(700)
+
 /** The middle of a button, as a finger would find it. */
 async function spot(button: Locator) {
   // The middle of the screen, clear of the tab bar.
@@ -44,6 +47,7 @@ test('a second tap after an approval does not approve the next one', async ({ pa
   await submitted(home, 'א כביסה', home.kids[0])
   await submitted(home, 'ב כלים', home.kids[0])
   await open(page, home.owner, 'parents')
+  await settle(page)
   const first = card(page, 'א כביסה')
   const at = await spot(first.getByRole('button', { name: 'לאשר' }))
   await tap(page, at)
@@ -63,6 +67,7 @@ test('an item that arrives just before a tap is not answered by it', async ({ pa
   const home = await makeHome(request)
   await submitted(home, 'ב כלים', home.kids[0])
   await open(page, home.owner, 'parents')
+  await settle(page)
   const items = region(page, 'מחכה לכם').getByRole('article')
   await expect(items).toHaveCount(1)
   const at = await spot(card(page, 'ב כלים').getByRole('button', { name: 'לאשר' }))
@@ -81,6 +86,7 @@ test('the keyboard is not locked out once the list is still', async ({ page, req
   await submitted(home, 'א כביסה', home.kids[0])
   await submitted(home, 'ב כלים', home.kids[0])
   await open(page, home.owner, 'parents')
+  await settle(page)
   const approve = (name: string) => card(page, name).getByRole('button', { name: 'לאשר' })
   await approve('א כביסה').press('Enter')
   await expect(card(page, 'א כביסה')).toHaveCount(0)
@@ -92,6 +98,7 @@ test('the keyboard is not locked out once the list is still', async ({ page, req
 test('two taps on a starter add one example', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner, 'parents')
+  await settle(page)
   const starters = region(page, 'מטלות').getByRole('button', { name: /^להוסיף:/ })
   const at = await spot(starters.first())
   await tap(page, at)
@@ -124,7 +131,7 @@ test('a second tap after the deciding vote does not vote on the next proposal', 
   await home.give(300)
   for (const name of ['ערב פיצה', 'ערב סושי']) {
     const prize = await home.addPrize({ name, kind: 'family', price: 100 })
-    await noa.rpc('propose_prize', { p_prize_id: prize })
+    await noa.rpc('propose_prize', { p_prize_id: prize, p_request_id: crypto.randomUUID() })
     const [{ id }] = await home.sql('select id from public.purchases where prize_id = $1', [prize])
     await mia.rpc('vote_prize', { p_purchase_id: id, p_yes: true })
   }
@@ -137,4 +144,38 @@ test('a second tap after the deciding vote does not vote on the next proposal', 
   await tap(page, at)
   await page.waitForTimeout(400)
   expect(await home.sql(`select 1 from public.purchases where status = 'proposed'`)).toHaveLength(1)
+})
+
+test('the tap that opened the area does not answer what appears under it', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await submitted(home, 'א כביסה', home.kids[0])
+  await home.owner.rpc('parent_lock')
+  await open(page, home.owner, 'parents')
+  await page.getByLabel('קוד סודי להורים').fill('1234')
+  await page.getByRole('button', { name: 'לפתוח' }).click()
+  const approve = card(page, 'א כביסה').getByRole('button', { name: 'לאשר' })
+  await approve.evaluate((e: HTMLElement) => e.click())
+  await page.waitForTimeout(400)
+  expect(await statuses(home)).toEqual(['submitted'])
+  await settle(page)
+  await approve.click()
+  await expect.poll(() => statuses(home)).toEqual(['done'])
+})
+
+test('a role is not switched by a tap meant for what was there before', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await open(page, home.owner, 'parents')
+  await settle(page)
+  const boy = card(page, 'נועה').getByRole('button', { name: 'ילד', exact: true })
+  await expect(boy).toBeVisible()
+  // It appears above the members, and pushes them down.
+  await submitted(home, 'א כביסה', home.kids[0])
+  await expect(card(page, 'א כביסה').first()).toBeVisible()
+  await boy.evaluate((e: HTMLElement) => e.click())
+  await page.waitForTimeout(400)
+  const gender = async () => (await home.sql(`select gender from public.members where name = 'נועה'`))[0].gender
+  expect(await gender()).toBe('female')
+  await settle(page)
+  await boy.click()
+  await expect.poll(gender).toBe('male')
 })

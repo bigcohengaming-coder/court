@@ -114,7 +114,7 @@ test('approvals gathers tasks, buyouts and prizes to give in one list', async ({
   }
   for (const name of ['משקה ריבר', 'יוגורט']) {
     const id = await home.addPrize({ name, kind: 'personal', price: 5 })
-    await mia.rpc('buy_prize', { p_prize_id: id })
+    await mia.rpc('buy_prize', { p_prize_id: id, p_request_id: crypto.randomUUID() })
   }
   await ask(home, 'תמר')
   await home.owner.rpc('parent_lock')
@@ -168,6 +168,8 @@ test('an approval can be undone from the list of the approved', async ({ page, r
   await noa.rpc('submit_task', { p_task_id: task })
   await home.owner.rpc('approve_task', { p_task_id: task })
   await open(page, home.owner)
+  // A list that has just appeared does not take taps for a moment.
+  await page.waitForTimeout(700)
   await page.getByText('אושרו בשבוע האחרון (1)').click()
   await page.getByRole('button', { name: 'לבטל אישור: קיפול כביסה' }).click()
   await dialog(page).getByRole('button', { name: 'לבטל את האישור' }).click()
@@ -203,7 +205,8 @@ test('add and edit a chore', async ({ page, request }) => {
   await expect(card(page, 'האכלת הכלב')).toContainText('בימים א, ג')
 
   await card(page, 'האכלת הכלב').getByRole('button', { name: 'עריכה' }).click()
-  await expect(dialog(page)).toContainText('מהפעם הבאה')
+  await expect(dialog(page)).toContainText('גם על המטלה שבלוח אם היא עוד פנויה')
+  await expect(dialog(page)).toContainText('מטלה שכבר נלקחה נשארת כמו שהייתה')
   await expect(price).toHaveValue('30')
   await expect(dialog(page).getByRole('button', { name: '🐶' })).toHaveAttribute('aria-pressed', 'true')
   await expect(dialog(page).getByRole('button', { name: 'חיות' })).toBeVisible()
@@ -217,14 +220,81 @@ test('add and edit a chore', async ({ page, request }) => {
   // It is due today now, so it can be given to a child.
   await card(page, 'האכלת הכלב').getByRole('button', { name: 'להקצות' }).click()
   await dialog(page).getByRole('button', { name: 'מיה' }).click()
+  await dialog(page).getByRole('button', { name: 'להקצות' }).click()
   await expect(dialog(page)).toBeHidden()
-  await expect(card(page, 'האכלת הכלב').getByRole('button', { name: 'להקצות' })).toHaveCount(0)
+  await expect(card(page, 'האכלת הכלב')).toContainText('אצל מיה')
   const [t] = await home.sql(`select status, assignee_id, assigned_by_parent from public.tasks`)
   expect(t).toEqual({ status: 'claimed', assignee_id: home.kids[2].memberId, assigned_by_parent: true })
 
   await card(page, 'האכלת הכלב').getByRole('button', { name: 'להסיר' }).click()
   await dialog(page).getByRole('button', { name: 'להסיר' }).click()
-  await expect(card(page, 'האכלת הכלב')).toHaveCount(0)
+  // Mia still has the task.
+  await expect(card(page, 'האכלת הכלב')).toContainText('הוסרה מהרשימה · אצל מיה')
+  await expect(card(page, 'האכלת הכלב').getByRole('button', { name: 'עריכה' })).toHaveCount(0)
+})
+
+test('a claimed task can move to another child or back to the board', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay] = home.kids
+  const id = await home.addTask({ name: 'קיפול כביסה' })
+  await noa.rpc('claim_task', { p_task_id: id })
+  await open(page, home.owner)
+  const chore = card(page, 'קיפול כביסה')
+  const task = async () => (await home.sql('select status, assignee_id from public.tasks'))[0]
+  await expect(chore).toContainText('אצל נועה')
+
+  await chore.getByRole('button', { name: 'להקצות' }).click()
+  await expect(dialog(page)).toContainText('המטלה עכשיו אצל נועה')
+  await expect(dialog(page).getByRole('button', { name: 'נועה' })).toHaveCount(0)
+  const confirm = dialog(page).getByRole('button', { name: 'להקצות' })
+  await expect(confirm).toBeDisabled()
+  await dialog(page).getByRole('button', { name: 'איתי' }).click()
+  // Choosing is not yet assigning.
+  await page.waitForTimeout(300)
+  expect(await task()).toEqual({ status: 'claimed', assignee_id: noa.memberId })
+  await confirm.click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(chore).toContainText('אצל איתי')
+  expect(await task()).toEqual({ status: 'claimed', assignee_id: itay.memberId })
+
+  await chore.getByRole('button', { name: 'להחזיר ללוח' }).click()
+  await expect(dialog(page)).toContainText('המטבעות לא משתנים')
+  await dialog(page).getByRole('button', { name: 'להחזיר ללוח' }).click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(chore).toContainText('פנויה בלוח')
+  await expect(chore.getByRole('button', { name: 'להחזיר ללוח' })).toHaveCount(0)
+  expect(await task()).toEqual({ status: 'open', assignee_id: null })
+})
+
+test('a claimed task whose chore was removed can still be taken back', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const id = await home.addTask({ name: 'קיפול כביסה' })
+  await home.kids[0].rpc('claim_task', { p_task_id: id })
+  await home.owner.rpc('archive_chore', { p_id: (await home.sql('select id from public.chores'))[0].id })
+  await open(page, home.owner)
+  await card(page, 'קיפול כביסה').getByRole('button', { name: 'להחזיר ללוח' }).click()
+  await expect(dialog(page)).toContainText('היא תתבטל')
+  await dialog(page).getByRole('button', { name: 'להחזיר ללוח' }).click()
+  await expect(card(page, 'קיפול כביסה')).toHaveCount(0)
+  expect(await home.sql('select status from public.tasks')).toEqual([{ status: 'cancelled' }])
+})
+
+test('a parent closes a family vote that is stuck', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await home.give(200)
+  const prize = await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
+  await home.kids[0].rpc('propose_prize', { p_prize_id: prize, p_request_id: crypto.randomUUID() })
+  await open(page, home.owner)
+  // It waits for the children, not for the parent.
+  await expect(tab(page).locator('.badge')).toHaveCount(0)
+  await page.waitForTimeout(700)
+  await waiting(page).getByText('בהצבעה אצל הילדים').click()
+  await waiting(page).getByRole('button', { name: 'לבטל הצעה: ערב פיצה' }).click()
+  await expect(dialog(page)).toContainText('לא ירדו מטבעות')
+  await dialog(page).getByRole('button', { name: 'לבטל את ההצעה' }).click()
+  await expect(waiting(page).getByText('בהצבעה אצל הילדים')).toHaveCount(0)
+  expect(await home.sql('select status from public.purchases')).toEqual([{ status: 'cancelled' }])
+  expect(await home.sql(`select 1 from public.ledger where kind <> 'earn'`)).toEqual([])
 })
 
 test('add and edit a prize', async ({ page, request }) => {
@@ -407,6 +477,16 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
   await home.addTask({ ...long, name: 'פנויה' })
   await home.addPrize({ name: 'ערב משחקי קופסה עם כל המשפחה המורחבת', kind: 'family', price: 100000 })
   await ask(home, 'ק'.repeat(30))
+  const claimed = await home.addTask({ ...long, name: 'אצל ילדה' })
+  await a.rpc('claim_task', { p_task_id: claimed })
+  // Someone who was removed, and asks to join under the same name.
+  const longest = 'שושנה-אביגיל בת-ציון הגדולה'
+  await home.sql('update public.members set name = $1 where id = $2', [longest, home.kids[2].memberId])
+  await home.owner.rpc('remove_member', { p_member_id: home.kids[2].memberId })
+  await ask(home, longest)
+  await home.give(200000)
+  const [prize] = await home.sql('select id from public.prizes')
+  await a.rpc('propose_prize', { p_prize_id: prize.id, p_request_id: crypto.randomUUID() })
   await page.setViewportSize({ width: 320, height: 640 })
   await open(page, home.owner)
 
@@ -419,6 +499,10 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
     cut: [...document.querySelectorAll('dialog[open]')].filter(d => d.scrollWidth > d.clientWidth).length
   }))
   const fine = { wide: 0, small: [], cut: 0 }
+  await page.waitForTimeout(700)
+  await page.getByText('בהצבעה אצל הילדים').click()
+  await page.getByText('הוסרו מהבית').click()
+  await expect(card(page, `בקשת הצטרפות: ${longest}`).getByRole('note')).toBeVisible()
   expect(await faults()).toEqual(fine)
 
   await page.getByRole('button', { name: 'מטלה חדשה' }).click()
@@ -428,6 +512,11 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
   await card(page, 'פנויה').getByRole('button', { name: 'להקצות' }).click()
   expect(await faults()).toEqual(fine)
   await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  for (const button of ['להקצות', 'להחזיר ללוח']) {
+    await card(page, 'אצל ילדה').getByRole('button', { name: button }).click()
+    expect(await faults()).toEqual(fine)
+    await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  }
   await region(page, 'פרסים').getByRole('button', { name: 'פרס חדש' }).click()
   expect(await faults()).toEqual(fine)
 })

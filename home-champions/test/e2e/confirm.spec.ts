@@ -118,6 +118,9 @@ test('after the app was closed, the owner sign-in leads to opening the home', as
   await expect(checkStep(page)).toBeVisible()
   // No mail was just sent from here, so there is no wait.
   await expect(resend(page)).toBeEnabled()
+  await expect(page.getByText('שלחנו קישור')).toHaveCount(0)
+  await expect(page.getByText('עוד לא אושרה')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'לתקן את הכתובת' })).toHaveCount(0)
   await proceed(page).click()
   await expect(page.getByRole('alert')).toContainText(NOT_YET)
 

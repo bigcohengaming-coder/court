@@ -179,6 +179,18 @@ const EmailField = ({ error }: { error?: string }) =>
 // ------------------------------------------------------------------------- the views
 
 type Done = () => Promise<void>
+type Answer = { ok: true } | { ok: false; reason: string }
+
+/** BAD_STATE means that this phone already has a home, or a request. The likely reason is an
+ * earlier try whose answer was lost, so it goes on to what there is. */
+async function unlessDone(call: () => Promise<Answer>): Promise<Answer> {
+  try {
+    return await call()
+  } catch (e) {
+    if (codeOf(e) !== 'BAD_STATE') throw e
+    return { ok: true }
+  }
+}
 
 function Join({ done }: { done: Done }) {
   async function join({ code, name }: Record<string, string>) {
@@ -188,7 +200,7 @@ function Join({ done }: { done: Done }) {
     ])
     if (wrong) return wrong
     await api.signInAnonymously()
-    const r = await api.rpc<{ ok: boolean; reason: string }>('join_household', { p_code: code, p_name: name })
+    const r = await unlessDone(() => api.rpc<Answer>('join_household', { p_code: code, p_name: name }))
     if (!r.ok) return errorsFor(r.reason)
     await done()
   }
@@ -309,14 +321,14 @@ function LoginCode({ done }: { done: Done }) {
     const wrong = failed([['code', filled(code), 'צריך את קוד הכניסה.']])
     if (wrong) return wrong
     await api.signInAnonymously()
-    const r = await api.rpc<{ ok: boolean; reason: string }>('redeem_login_code', { p_code: code })
+    const r = await unlessDone(() => api.rpc<Answer>('redeem_login_code', { p_code: code }))
     if (!r.ok) return errorsFor(r.reason)
     await done()
   }
   return (
     <>
-      <h2>כניסה מטלפון חדש</h2>
-      <p>ההורה שפתח את הבית יכול להוציא לכם קוד כניסה באזור ההורים. הקוד טוב לשעה.</p>
+      <h2>כניסה עם קוד</h2>
+      <p>ההורה שפתח את הבית יכול להוציא לכם קוד כניסה באזור ההורים, תחת ״בני הבית״. חוזרים איתו עם כל המטבעות וההיסטוריה. הקוד טוב לשעה.</p>
       <Form submit="להיכנס" onSubmit={redeem}>
         {errors => <CodeField label="קוד כניסה" error={errors.code} />}
       </Form>
@@ -394,9 +406,11 @@ function useView() {
   }
 }
 
+const LOGIN_CODE = 'יש לי קוד כניסה'
+
 const OUTSIDE = {
   rejected: { title: 'הבקשה לא אושרה', text: 'אולי זו טעות, או שעוד לא זיהו אותך. כדאי לדבר עם ההורים ולבקש שוב.' },
-  removed: { title: 'כבר לא מחוברים לבית', text: 'ההורה שפתח את הבית הסיר את החיבור. אם זו טעות, אפשר לבקש להצטרף שוב.' }
+  removed: { title: 'כבר לא מחוברים לבית', text: 'המטבעות וההיסטוריה שמורים. כדי לחזור אליהם, מבקשים קוד כניסה מההורה שפתח את הבית.' }
 }
 
 /** Moves the focus to the screen's heading when the screen changes, for screen readers. */
@@ -428,7 +442,8 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
   // Set once the server has taken a request. Until a refresh succeeds, what shows is out of date.
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
-  const screen = sent && stale ? 'waiting' : status === 'pending' ? 'pending' : view
+  // Someone who is waiting may turn out to have a login code. The other forms are not for them.
+  const screen = sent && stale ? 'waiting' : status === 'pending' && view !== 'code' ? 'pending' : view
   const ref = useHeadingFocus(screen)
 
   const done = async () => {
@@ -450,12 +465,14 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
         </EmptyState>
       )
     }
-    if (status === 'pending') {
+    if (screen === 'pending') {
       return (
         <EmptyState icon="⏳" title="ממתין לאישור">
           <p>ההורה שפתח את הבית צריך לאשר את הבקשה.</p>
           <p>המסך יתחלף לבד ברגע שזה יקרה.</p>
           <InstallButton />
+          <p>כבר היית בבית הזה? עם קוד כניסה חוזרים בלי לחכות לאישור.</p>
+          <button type="button" class="link" onClick={() => go('code')}>{LOGIN_CODE}</button>
         </EmptyState>
       )
     }
@@ -475,18 +492,23 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
 
     const links = (
       <div class="links">
-        <button type="button" class="link" onClick={() => go('code')}>יש לי קוד כניסה לטלפון חדש</button>
+        {status !== 'removed' && <button type="button" class="link" onClick={() => go('code')}>{LOGIN_CODE}</button>}
         <button type="button" class="link" onClick={() => go('owner')}>כניסה להורה שפתח את הבית</button>
       </div>
     )
 
-    if (status) {
+    if (status === 'rejected' || status === 'removed') {
       return (
         <>
           <EmptyState icon="🏠" title={OUTSIDE[status].title}>
             <p>{OUTSIDE[status].text}</p>
             <div class="stack">
-              <Button onClick={() => go('join')}>לבקש שוב</Button>
+              {status === 'removed'
+                ? <>
+                    <Button onClick={() => go('code')}>{LOGIN_CODE}</Button>
+                    <Button variant="plain" onClick={() => go('join')}>לבקש להצטרף מחדש</Button>
+                  </>
+                : <Button onClick={() => go('join')}>לבקש שוב</Button>}
               <Button variant="plain" onClick={() => go('open')}>פותחים בית חדש</Button>
             </div>
           </EmptyState>

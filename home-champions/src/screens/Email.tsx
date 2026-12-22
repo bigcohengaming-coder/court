@@ -11,7 +11,7 @@ const WAIT = 60
 
 type Props = {
   email: string
-  /** A mail has just been sent, so the next one waits. */
+  /** A mail has just been sent, so the next one waits. If not, nothing here says that one was. */
   justSent: boolean
   /** Signs in and goes on. Throws an AppError, email_not_confirmed before the link is clicked. */
   onContinue: () => Promise<void>
@@ -63,8 +63,10 @@ export function CheckEmail({ email, justSent, onContinue, onBack }: Props) {
     <>
       <h2 ref={heading} tabIndex={-1}>בדקו את המייל</h2>
       <Card class="wide">
-        <p>שלחנו קישור אל <strong><bdi dir="ltr">{email}</bdi></strong></p>
-        <p>לוחצים על הקישור במייל וחוזרים לכאן.</p>
+        {justSent
+          ? <p>שלחנו קישור אל <strong><bdi dir="ltr">{email}</bdi></strong></p>
+          : <p>הכתובת <strong><bdi dir="ltr">{email}</bdi></strong> עוד לא אושרה.</p>}
+        <p>{justSent ? 'לוחצים על הקישור במייל וחוזרים לכאן.' : 'לוחצים על הקישור במייל שקיבלתם מאיתנו וחוזרים לכאן. אם אין מייל כזה, אפשר לשלוח חדש.'}</p>
         {error && <p class="error" role="alert">{error}</p>}
         <Button disabled={busy} onClick={() => { void run(onContinue) }}>אישרתי, להמשיך</Button>
       </Card>
@@ -73,7 +75,7 @@ export function CheckEmail({ email, justSent, onContinue, onBack }: Props) {
         <Button variant="plain" disabled={busy || left > 0} onClick={() => { void again() }}>
           {left ? <>לשלוח שוב בעוד <bdi>{left}</bdi> שניות</> : 'לשלוח שוב את המייל'}
         </Button>
-        <Button variant="plain" onClick={onBack}>לתקן את הכתובת</Button>
+        <Button variant="plain" onClick={onBack}>{justSent ? 'לתקן את הכתובת' : 'חזרה'}</Button>
       </div>
       <p role="status">{sent && 'נשלח שוב.'}</p>
     </>

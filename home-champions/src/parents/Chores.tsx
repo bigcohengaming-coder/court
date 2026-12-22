@@ -1,8 +1,9 @@
 // The chores: what appears on the board, and who gets asked to do it.
 import { useRef, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
-import type { Act, ActiveState, Chore } from '../types'
-import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Section, Starters } from '../ui'
+import { useRequests } from '../requests'
+import type { Act, ActiveState, Chore, Task } from '../types'
+import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Name, Section, Starters } from '../ui'
 
 const ICONS = [
   '🧺', '👕', '🧦', '🍽️', '🫧', '🧽', '🗑️', '♻️', '🧹', '🪣', '🛏️', '🧸',
@@ -43,6 +44,8 @@ function ChoreForm({ chore, categories, act, onDone }: {
   const [recurrence, setRecurrence] = useState<Chore['recurrence']>(chore?.recurrence ?? 'once')
   const [days, setDays] = useState(chore?.weekdays ?? [])
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // Saving again after a lost answer does not make a second one.
+  const [requestId] = useState(() => crypto.randomUUID())
   const form = useRef<HTMLFormElement>(null)
   const buyout = price ?? (whole(personal, 0) ? String(doubled(Number(personal))) : '')
 
@@ -62,7 +65,7 @@ function ChoreForm({ chore, categories, act, onDone }: {
       return
     }
     const p = {
-      id: chore?.id, name, icon, category, recurrence, weekdays: days,
+      id: chore?.id, requestId, name, icon, category, recurrence, weekdays: days,
       personalValue: Number(personal), groupValue: Number(group), buyoutPrice: price === null ? null : Number(price)
     }
     if ((await act('save_chore', { p })).ok) onDone()
@@ -107,7 +110,9 @@ function ChoreForm({ chore, categories, act, onDone }: {
         )}
         {errors.days && <p class="error">{errors.days}</p>}
       </fieldset>
-      {chore && <p class="quiet">שינויים יחולו מהפעם הבאה שהמטלה תופיע.</p>}
+      {chore && (
+        <p class="quiet">השינויים יחולו על הפעמים הבאות, וגם על המטלה שבלוח אם היא עוד פנויה. מטלה שכבר נלקחה נשארת כמו שהייתה.</p>
+      )}
       <div class="actions">
         <Button type="submit">לשמור</Button>
         <Button variant="plain" onClick={onDone}>חזרה</Button>
@@ -116,30 +121,48 @@ function ChoreForm({ chore, categories, act, onDone }: {
   )
 }
 
-export function Chores({ state: { chores = [], tasks, members }, act, locked, shape }: {
+export function Chores({ state, act, locked, shape }: {
   state: ActiveState; act: Act; locked: boolean
   /** Changes whenever something above or in this section moves. */
   shape: string
 }) {
+  const { chores = [], tasks, members } = state
   /** A chore's id, or 'new'. */
   const [editing, setEditing] = useState<string | null>(null)
   const [archiving, setArchiving] = useState<string | null>(null)
-  const [assigning, setAssigning] = useState<string | null>(null)
+  const [assigning, setAssigning] = useState<{ task: string; to?: string } | null>(null)
+  const [returning, setReturning] = useState<string | null>(null)
   const chore = chores.find(c => c.id === editing) ?? null
   const archive = chores.find(c => c.id === archiving)
-  const open = tasks.filter(t => t.status === 'open')
-  const assign = open.find(t => t.id === assigning)
-  const children = members.filter(m => m.role === 'child' && m.status === 'active')
+  // What can still be given to a child, or taken back from one.
+  const movable = tasks.filter(t => t.status === 'open' || t.status === 'claimed')
+  const assign = movable.find(t => t.id === assigning?.task)
+  const giveBack = movable.find(t => t.id === returning && t.status === 'claimed')
+  const others = (t: Task) => members.filter(m => m.role === 'child' && m.status === 'active' && m.id !== t.assigneeId)
+  const chosen = assign && others(assign).find(m => m.id === assigning!.to)
+  // Held by a child although the chore itself was removed.
+  const leftovers = movable.filter(t => t.status === 'claimed' && !chores.some(c => c.id === t.choreId))
+  const who = (t: Task) => <Name members={members} id={t.assigneeId} />
 
   // Offered to a home that had none, and kept up while the examples are being added.
   const offering = useRef(false)
   if (!chores.length) offering.current = true
   const examples = offering.current ? EXAMPLES.filter(x => !chores.some(c => c.name === x.name)) : []
 
-  const guard = useListGuard(shape, act)
+  const guard = useListGuard(shape, act, { replaces: true })
+  const requests = useRequests(state)
+  const add = (p: Draft) => {
+    requests.begin(p.name)
+    void requests.send(p.name, requestId => guard.act('save_chore', { p: { ...p, requestId } }))
+  }
 
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
+
+  const giveAndTake = (t: Task) => <>
+    {others(t).length > 0 && <Button onClick={() => setAssigning({ task: t.id })}>להקצות</Button>}
+    {t.status === 'claimed' && <Button variant="plain" onClick={() => setReturning(t.id)}>להחזיר ללוח</Button>}
+  </>
 
   return (
     <Section title="מטלות">
@@ -147,27 +170,37 @@ export function Chores({ state: { chores = [], tasks, members }, act, locked, sh
       <div {...guard.props}>
         <Starters items={examples.map(x => ({
           name: x.name, icon: x.icon, detail: `${when(x)} · ${x.personalValue} 🪙 · ${x.groupValue} 💎`,
-          add: () => { void guard.act('save_chore', { p: x }) }
+          add: () => add(x)
         }))} />
       </div>
       {chores.map(c => {
-        const task = open.find(t => t.choreId === c.id)
+        const task = movable.find(t => t.choreId === c.id)
         return (
           <article key={c.id} class="card" aria-label={c.name}>
             <div class="title-row">
               <span class="icon" aria-hidden="true">{c.icon}</span>
               <h3><bdi>{c.name}</bdi></h3>
             </div>
-            <p class="quiet"><bdi>{c.category}</bdi> · {when(c)}{task && ' · פנויה בלוח'}</p>
+            <p class="quiet"><bdi>{c.category}</bdi> · {when(c)}{task && (task.status === 'open' ? ' · פנויה בלוח' : <> · אצל {who(task)}</>)}</p>
             <p class="values"><Coins amount={c.personalValue} /> <Gems amount={c.groupValue} /></p>
             <div class="actions compact">
-              {task && children.length > 0 && <Button onClick={() => setAssigning(task.id)}>להקצות</Button>}
+              {task && giveAndTake(task)}
               <Button variant="plain" onClick={() => setEditing(c.id)}>עריכה</Button>
               <Button variant="plain" onClick={() => setArchiving(c.id)}>להסיר</Button>
             </div>
           </article>
         )
       })}
+      {leftovers.map(t => (
+        <article key={t.id} class="card" aria-label={t.name}>
+          <div class="title-row">
+            <span class="icon" aria-hidden="true">{t.icon}</span>
+            <h3><bdi>{t.name}</bdi></h3>
+          </div>
+          <p class="quiet">הוסרה מהרשימה · אצל {who(t)}</p>
+          <div class="actions compact">{giveAndTake(t)}</div>
+        </article>
+      ))}
 
       <Dialog open={(editing === 'new' || chore !== null) && !locked} title={editing === 'new' ? 'מטלה חדשה' : 'עריכת מטלה'}
         onClose={unlessLocked(() => setEditing(null))}>
@@ -178,16 +211,32 @@ export function Chores({ state: { chores = [], tasks, members }, act, locked, sh
       </Dialog>
 
       <Dialog open={assign !== undefined && !locked} title="למי להקצות?" onClose={unlessLocked(() => setAssigning(null))}>
-        {assign && <p><span aria-hidden="true">{assign.icon}</span> <bdi>{assign.name}</bdi></p>}
-        <div class="stack">
-          {children.map(c => (
-            <Button key={c.id} onClick={() => {
-              void act('assign_task', { p_task_id: assign!.id, p_member_id: c.id }).then(r => { if (r.ok) setAssigning(null) })
-            }}><bdi>{c.name}</bdi></Button>
-          ))}
-          <Button variant="plain" onClick={() => setAssigning(null)}>חזרה</Button>
-        </div>
+        {assign && <>
+          <p><span aria-hidden="true">{assign.icon}</span> <bdi>{assign.name}</bdi></p>
+          {assign.status === 'claimed' && <p>המטלה עכשיו אצל {who(assign)}, ותעבור למי שתבחרו.</p>}
+          <div class="stack" role="group" aria-label="למי להקצות?">
+            {others(assign).map(c => (
+              <Button key={c.id} variant="plain" aria-pressed={chosen === c}
+                onClick={() => setAssigning({ task: assign.id, to: c.id })}><bdi>{c.name}</bdi></Button>
+            ))}
+          </div>
+          <div class="actions">
+            <Button disabled={!chosen} onClick={() => {
+              void act('assign_task', { p_task_id: assign.id, p_member_id: chosen!.id }).then(r => { if (r.ok) setAssigning(null) })
+            }}>להקצות</Button>
+            <Button variant="plain" onClick={() => setAssigning(null)}>חזרה</Button>
+          </div>
+        </>}
       </Dialog>
+
+      <ConfirmDialog open={giveBack !== undefined && !locked} title="להחזיר ללוח?" confirm="להחזיר ללוח"
+        onClose={unlessLocked(() => setReturning(null))} onConfirm={() => act('return_task', { p_task_id: giveBack!.id })}>
+        {giveBack && (
+          <p><bdi>{giveBack.name}</bdi> כבר לא תהיה אצל {who(giveBack)}{leftovers.includes(giveBack)
+            ? '. המטלה הוסרה מהרשימה, ולכן היא תתבטל ולא תופיע שוב בלוח.'
+            : ', ואפשר יהיה לקחת אותה מהלוח.'} המטבעות לא משתנים.</p>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog open={archive !== undefined && !locked} title="להסיר את המטלה?" confirm="להסיר" variant="danger"
         onClose={unlessLocked(() => setArchiving(null))} onConfirm={() => act('archive_chore', { p_id: archive!.id })}>

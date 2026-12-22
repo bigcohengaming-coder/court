@@ -1,7 +1,7 @@
 // The parents' area: locked behind the PIN, and then everything a parent manages.
 import { useEffect, useState } from 'preact/hooks'
 import { messageFor } from '../errors'
-import { Approvals, waitingFor } from '../parents/Approvals'
+import { Approvals } from '../parents/Approvals'
 import { Chores } from '../parents/Chores'
 import { Members } from '../parents/Members'
 import { PrizeAdmin } from '../parents/PrizeAdmin'
@@ -63,11 +63,10 @@ export function Parents({ state, act }: { state: ActiveState; act: Act }) {
     if ((await act('parent_lock')).ok) setOpened(false)
   }
   const props = { state, act, locked }
-  // For the examples, which sit below lists that grow and shrink.
+  // For the buttons that sit below lists that grow and shrink: all that these lists show.
   const shape = JSON.stringify([
-    Object.values(waitingFor(state)).map(list => list.map(x => x.id)),
-    state.chores?.map(c => [c.id, state.tasks.some(t => t.choreId === c.id && t.status === 'open')]),
-    state.prizes.map(p => p.id)
+    locked, state.members, state.tasks.map(t => [t.id, t.status, t.assigneeId, t.name]), state.chores, state.prizes,
+    state.purchases.map(p => [p.id, p.status]), state.balances.personal
   ])
 
   return (
@@ -79,7 +78,7 @@ export function Parents({ state, act }: { state: ActiveState; act: Act }) {
           <Approvals {...props} />
           <Chores {...props} shape={shape} />
           <PrizeAdmin {...props} shape={shape} />
-          {state.me.isOwner && <Members {...props} />}
+          {state.me.isOwner && <Members {...props} shape={shape} />}
           <Settings {...props} />
         </div>
       )}

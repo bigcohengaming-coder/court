@@ -10,10 +10,11 @@ const SETTLE = 600
  * have moved. While an answer from the list is on its way, and for a moment after the shape changes,
  * taps on whatever is inside the element that gets `props` do nothing. Nothing looks different:
  * it is only marked aria-disabled for that moment.
+ * `replaces`: the list appears in place of something that was tapped, so it starts out guarded too.
  */
-export function useListGuard(shape: string, act: Act) {
+export function useListGuard(shape: string, act: Act, { replaces = false } = {}) {
   const box = useRef<HTMLDivElement>(null)
-  const s = useRef({ shape, until: 0, flying: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined }).current
+  const s = useRef({ shape, until: replaces ? performance.now() + SETTLE : 0, flying: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined }).current
   // While rendering, so that no tap can come between the new list and its guard.
   if (s.shape !== shape) {
     s.shape = shape

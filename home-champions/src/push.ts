@@ -168,7 +168,11 @@ export function usePush() {
 /** Call once, at the top of the app. `stale` retries after a connection is back. */
 export function useKeepPush(memberId: string | null, key: string | null, stale: boolean) {
   useEffect(() => {
-    if (!memberId) return
+    if (!memberId) {
+      // Whoever comes next, the same member included, may have been forgotten by the server.
+      told = ''
+      return
+    }
     const run = () => sync(memberId, key)
     run()
     // Permission may have been changed in the phone's settings meanwhile.

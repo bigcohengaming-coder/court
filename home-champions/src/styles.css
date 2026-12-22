@@ -223,6 +223,9 @@ h3 { font-size: 1.15rem; margin: 0; min-width: 0; }
 .card > .link { display: block; margin-inline: auto; }
 .status { font-weight: 600; margin-block: 8px; }
 .note { background: var(--bg); border-inline-start: 4px solid var(--coin); border-radius: 8px; padding: 8px 12px; }
+.note > :last-child { margin-block-end: 0; }
+.note > .button { width: 100%; }
+.note + .quiet { margin-block-start: 12px; }
 .missing { color: var(--danger); font-size: 1rem; margin-block: 4px; }
 
 .rows { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-card); }
@@ -273,7 +276,7 @@ progress.gem::-moz-progress-bar { background: var(--gem); }
 .place-1 { background: var(--coin); }
 .switch { display: flex; gap: 8px; margin-block-end: 12px; }
 .switch > .button { flex: 1; min-width: 0; padding-inline: 8px; }
-.switch > [aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.switch > [aria-pressed='true'], .stack > [aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
 
 /* The parents' area. */
 .tabs a { position: relative; }

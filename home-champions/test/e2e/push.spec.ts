@@ -234,6 +234,23 @@ test('a phone that moves to another member takes its notifications along', async
   expect(await phoneLog(page)).toEqual([])
 })
 
+test('someone who was removed and came back, with the app open throughout, is told again', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await setKey(home, KEY)
+  const [noa] = home.kids
+  await open(page, noa, { permission: 'granted', subscribed: KEY })
+  await expect.poll(() => saved(home)).toEqual([row(noa)])
+  const refreshNow = () => page.evaluate(() => dispatchEvent(new Event('focus')))
+  await home.owner.rpc('remove_member', { p_member_id: noa.memberId })
+  await refreshNow()
+  await expect(page.getByRole('button', { name: 'יש לי קוד כניסה' })).toBeVisible()
+  expect(await saved(home)).toEqual([])
+  await noa.rpc('redeem_login_code', { p_code: await home.owner.rpc('create_login_code', { p_member_id: noa.memberId }) })
+  await refreshNow()
+  await expect(greeting(page)).toBeVisible()
+  await expect.poll(() => saved(home)).toEqual([row(noa)])
+})
+
 test('a start with no connection mends by itself', async ({ page, request }) => {
   const home = await makeHome(request)
   await setKey(home, KEY)

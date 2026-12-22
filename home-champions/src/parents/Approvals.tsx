@@ -2,9 +2,9 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
-import type { Act, ActiveState, Purchase, Task } from '../types'
+import type { Act, ActiveState, Member, Purchase, Task } from '../types'
 import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Name, Section } from '../ui'
-import { MEMBER_KINDS } from './Members'
+import { MEMBER_KINDS, namesakes, useLoginCode } from './Members'
 
 /** Join requests reach the owner only, so for another parent that list is empty. */
 export function waitingFor({ members, tasks, purchases }: ActiveState) {
@@ -35,6 +35,21 @@ function Item({ label, icon, title, children }: {
   )
 }
 
+/** Approving a second request from someone who is, or was, in the home would leave their coins behind. */
+function SameName({ others, onCode }: { others: Member[]; onCode: (m: Member) => void }) {
+  if (!others.length) return null
+  return (
+    <div class="note" role="note">
+      <p><strong>השם הזה כבר מוכר בבית.</strong> אם זה אותו אדם, לא מאשרים כאן: אישור פותח משתמש חדש, בלי המטבעות וההיסטוריה.</p>
+      {others.map(m => m.isOwner
+        ? <p key={m.id}>במקום זה דוחים את הבקשה, ובטלפון ההוא בוחרים ״כניסה להורה שפתח את הבית״.</p>
+        : <Button key={m.id} onClick={() => onCode(m)}>
+            קוד כניסה ל<bdi>{m.name}</bdi>{others.length > 1 && (m.status === 'removed' ? ' (לא בבית)' : ' (בבית)')}
+          </Button>)}
+    </div>
+  )
+}
+
 const UNDO_FOR = 8000
 
 export function Approvals({ state, act, locked }: { state: ActiveState; act: Act; locked: boolean }) {
@@ -42,25 +57,30 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   const { joins, submitted, asked, ours, prizes } = waitingFor(state)
   // A task a parent did was never submitted, and has no approval to undo.
   const approved = tasks.filter(t => t.status === 'done' && t.submittedAt &&
-    members.some(m => m.id === t.assigneeId && m.role === 'child'))
+    members.some(m => m.id === t.assigneeId && m.role === 'child' && m.status === 'active'))
+  const proposals = state.purchases.filter(p => p.status === 'proposed')
 
   const [justApproved, setJustApproved] = useState<string | null>(null)
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [cancelling, setCancelling] = useState<string | null>(null)
   const [undoing, setUndoing] = useState<string | null>(null)
+  const [closing, setClosing] = useState<string | null>(null)
   // Each is gone once it can no longer be done, which closes its dialog.
   const reject = submitted.find(t => t.id === rejecting)
   const cancel = prizes.find(p => p.id === cancelling)
   const undo = approved.find(t => t.id === undoing)
+  const close = proposals.find(p => p.id === closing)
   const fresh = approved.find(t => t.id === justApproved)
 
   // All that can move a button here: what waits, a warning that appears, and the bar.
   const guard = useListGuard(JSON.stringify([
     [...joins, ...submitted, ...asked, ...ours, ...prizes].map(x => x.id),
     asked.map(t => (balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice),
-    fresh?.id
-  ]), act)
+    joins.map(m => namesakes(members, m).map(x => [x.id, x.status])),
+    proposals.map(p => p.id), approved.length > 0, fresh?.id, locked
+  ]), act, { replaces: true })
+  const login = useLoginCode(members, guard.act, locked)
 
   useEffect(() => {
     if (!justApproved) return
@@ -84,9 +104,11 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   return (
     <Section title="מחכה לכם">
       <div {...guard.props}>
-      {joins.map(m => (
-        <Item key={m.id} label={`בקשת הצטרפות: ${m.name}`} icon="👋" title={<><bdi>{m.name}</bdi> רוצה להצטרף</>}>
-          <p class="quiet">איך לצרף?</p>
+      {joins.map(m => {
+        const others = namesakes(members, m)
+        return <Item key={m.id} label={`בקשת הצטרפות: ${m.name}`} icon="👋" title={<><bdi>{m.name}</bdi> רוצה להצטרף</>}>
+          <SameName others={others} onCode={x => { void login.issue(x) }} />
+          <p class="quiet">{others.length ? 'זה מישהו אחר? איך לצרף?' : 'איך לצרף?'}</p>
           <div class="switch">
             {MEMBER_KINDS.map(k => (
               <Button key={k.label} variant="plain" onClick={() => {
@@ -98,7 +120,7 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
             void guard.act('decide_member', { p_member_id: m.id, p_approve: false, p_role: null })
           }}>לדחות</button>
         </Item>
-      ))}
+      })}
 
       {submitted.map(t => (
         <Item key={t.id} label={t.name} icon={t.icon} title={<bdi>{t.name}</bdi>}>
@@ -139,6 +161,21 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
       ))}
 
       {!waitingCount(state) && <p class="quiet">אין כרגע שום דבר שמחכה. 🎉</p>}
+
+      {proposals.length > 0 && (
+        <details>
+          <summary>בהצבעה אצל הילדים (<bdi>{proposals.length}</bdi>)</summary>
+          <ul class="rows">
+            {proposals.map(p => (
+              <li key={p.id}>
+                <span aria-hidden="true">{p.icon}</span>
+                <span class="grow"><bdi>{p.name}</bdi><small>הצעה של {who(p.requestedBy)}</small></span>
+                <Button variant="plain" aria-label={`לבטל הצעה: ${p.name}`} onClick={() => setClosing(p.id)}>לבטל הצעה</Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {approved.length > 0 && (
         <details>
@@ -186,6 +223,14 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
         onConfirm={() => act('cancel_purchase', { p_purchase_id: cancel!.id })}>
         {cancel && <p><bdi>{cancel.name}</bdi>: המטבעות יחזרו {cancel.kind === 'family' ? 'לקופה' : 'לארנק'}.</p>}
       </ConfirmDialog>
+
+      <ConfirmDialog open={close !== undefined && !locked} title="לבטל את ההצעה?" confirm="לבטל את ההצעה" variant="danger"
+        onClose={unlessLocked(() => setClosing(null))}
+        onConfirm={() => act('cancel_purchase', { p_purchase_id: close!.id })}>
+        {close && <p>ההצבעה על <bdi>{close.name}</bdi> תיסגר. לא ירדו מטבעות מהקופה, והילדים יוכלו להציע שוב.</p>}
+      </ConfirmDialog>
+
+      {login.dialog}
 
       <ConfirmDialog open={undo !== undefined && !locked} title="לבטל את האישור?" confirm="לבטל את האישור" variant="danger"
         onClose={unlessLocked(() => setUndoing(null))}
