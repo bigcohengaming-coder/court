@@ -1,0 +1,262 @@
+import { expect, test, type Page } from '@playwright/test'
+import { makeHome, phoneOf, signIn, type Person } from './home.ts'
+
+const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
+const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
+const balances = (page: Page) => region(page, 'היתרות')
+const dialog = (page: Page) => page.getByRole('dialog')
+
+async function open(page: Page, who: Person, tab = 'board') {
+  await signIn(page.context(), who)
+  await page.goto(`/?tab=${tab}`)
+  await expect(page.getByRole('navigation', { name: 'ניווט ראשי' })).toBeVisible()
+}
+
+test('take, finish and get paid', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    ;(window as any).pops = 0
+    addEventListener('animationstart', e => { if ((e as AnimationEvent).animationName === 'pop') (window as any).pops++ }, true)
+  })
+  const home = await makeHome(request)
+  const task = await home.addTask({ name: 'קיפול כביסה' })
+  await home.give(3, home.kids[0])
+  await open(page, home.kids[0])
+  await expect(page.getByRole('heading', { name: 'שלום, נועה' })).toBeVisible()
+  await expect(balances(page)).toContainText('3 🪙')
+  expect(await page.evaluate(() => (window as any).pops)).toBe(0)
+
+  await region(page, 'פנויות בלוח').getByRole('button', { name: 'אני על זה!' }).click()
+  const mine = region(page, 'המטלות שלי')
+  await mine.getByRole('button', { name: 'בוצע!' }).click()
+  await expect(mine).toContainText('מחכה לאישור הורה')
+
+  await home.owner.rpc('approve_task', { p_task_id: task })
+  await expect(balances(page)).toContainText('13 🪙', { timeout: 5000 })
+  await expect(balances(page)).toContainText('5 💎')
+  await expect.poll(() => page.evaluate(() => (window as any).pops)).toBeGreaterThan(0)
+
+  const done = page.getByText('מה שהושלם בשבוע האחרון (1)')
+  await expect(card(page, 'קיפול כביסה')).toBeHidden()
+  await done.click()
+  await expect(page.locator('details')).toContainText('קיפול כביסה')
+})
+
+test('a claimed task disappears from the other child\'s open list', async ({ page, request, browser }) => {
+  const home = await makeHome(request)
+  await home.addTask({ name: 'פינוי מדיח' })
+  await open(page, home.kids[0])
+  const other = await phoneOf(browser, home.kids[1])
+  await other.goto('/')
+  await expect(region(other, 'פנויות בלוח').getByRole('article', { name: 'פינוי מדיח' })).toBeVisible()
+
+  await card(page, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' }).click()
+  await expect(region(other, 'פנויות בלוח').getByRole('article')).toHaveCount(0)
+  await expect(region(other, 'פנויות בלוח')).toContainText('אין מטלות פנויות')
+  await expect(region(other, 'מה האחרים עושים')).toContainText('פינוי מדיח')
+  await expect(region(other, 'מה האחרים עושים')).toContainText('נועה')
+
+  await card(page, 'פינוי מדיח').getByRole('button', { name: 'להחזיר ללוח' }).click()
+  await expect(region(other, 'פנויות בלוח').getByRole('article', { name: 'פינוי מדיח' })).toBeVisible()
+})
+
+test('an assigned task stays, and a rejection note is shown', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const task = await home.addTask({ name: 'סידור החדר' })
+  await home.owner.rpc('assign_task', { p_task_id: task, p_member_id: home.kids[0].memberId })
+  await home.kids[0].rpc('submit_task', { p_task_id: task })
+  await home.owner.rpc('reject_task', { p_task_id: task, p_note: 'נשארו גרביים מתחת למיטה' })
+  await open(page, home.kids[0])
+  await expect(card(page, 'סידור החדר')).toContainText('נשארו גרביים מתחת למיטה')
+  await expect(card(page, 'סידור החדר').getByRole('button', { name: 'בוצע!' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'להחזיר ללוח' })).toHaveCount(0)
+})
+
+test('buyout button shows the price and asks for confirmation', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  for (const [name, buyoutPrice] of [['שטיפת כלים', 20], ['ניקוי חלונות', 100]] as const) {
+    const id = await home.addTask({ name, buyoutPrice })
+    await noa.rpc('claim_task', { p_task_id: id })
+  }
+  await home.give(45, noa)
+  await open(page, noa)
+
+  const dear = card(page, 'ניקוי חלונות')
+  await expect(dear.getByRole('button', { name: /שההורה יעשה/ })).toBeDisabled()
+  await expect(dear).toContainText('חסרים עוד 55 🪙')
+
+  const buy = card(page, 'שטיפת כלים').getByRole('button', { name: /שההורה יעשה: 20/ })
+  await buy.click()
+  await expect(dialog(page)).toContainText('20 🪙')
+  await expect(dialog(page)).toContainText('יישארו לך 25 🪙')
+  await expect(dialog(page)).toContainText('לא מקבלים מטבעות')
+  await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(card(page, 'שטיפת כלים').getByRole('button', { name: 'בוצע!' })).toBeVisible()
+
+  await buy.click()
+  await dialog(page).getByRole('button', { name: 'לבקש מההורים' }).click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(card(page, 'שטיפת כלים')).toContainText('ביקשת שהורה יעשה')
+  await card(page, 'שטיפת כלים').getByRole('button', { name: 'לבטל את הבקשה' }).click()
+  await expect(card(page, 'שטיפת כלים').getByRole('button', { name: 'בוצע!' })).toBeVisible()
+})
+
+test('offline, a claim says so and changes nothing', async ({ page, request, context }) => {
+  const home = await makeHome(request)
+  await home.addTask({ name: 'הוצאת זבל' })
+  await open(page, home.kids[0])
+  const open_ = region(page, 'פנויות בלוח')
+  await expect(open_.getByRole('article', { name: 'הוצאת זבל' })).toBeVisible()
+  await context.setOffline(true)
+  await open_.getByRole('button', { name: 'אני על זה!' }).click()
+  await expect(page.locator('#app > [role=status]')).toHaveText('אין חיבור לאינטרנט. נסו שוב.')
+  await expect(open_.getByRole('article', { name: 'הוצאת זבל' })).toBeVisible()
+  await expect(region(page, 'המטלות שלי').getByRole('article')).toHaveCount(0)
+})
+
+test('prizes: what is missing, and buying after a confirmation', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await home.addPrize({ name: 'גלידה גולדה', kind: 'personal', price: 30 })
+  await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 12 })
+  await home.addPrize({ name: 'ערב סושי', kind: 'family', price: 200 })
+  await home.give(20, home.kids[0])
+  await home.give(150)
+  await open(page, home.kids[0], 'prizes')
+
+  await expect(card(page, 'גלידה גולדה').getByRole('button', { name: 'לקנות' })).toBeDisabled()
+  await expect(card(page, 'גלידה גולדה')).toContainText('חסרים עוד 10 🪙')
+  await expect(card(page, 'ערב סושי').getByRole('button', { name: 'להציע לכולם' })).toBeDisabled()
+  await expect(card(page, 'ערב סושי')).toContainText('חסרים עוד 50 💎')
+
+  await card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' }).click()
+  await expect(dialog(page)).toContainText('יישארו לך 8 🪙')
+  await dialog(page).getByRole('button', { name: 'לקנות' }).click()
+  await expect(balances(page)).toContainText('8 🪙')
+  await expect(region(page, 'ממתינים למסירה')).toContainText('משקה ריבר')
+
+  const [bought] = await home.sql('select id from public.purchases')
+  await home.owner.rpc('mark_given', { p_purchase_id: bought.id })
+  await expect(region(page, 'ניתנו לאחרונה')).toContainText('משקה ריבר')
+})
+
+test('a family proposal shows who has approved, and a no asks first', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay, mia] = home.kids
+  const pizza = await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
+  await home.give(150)
+  await noa.rpc('propose_prize', { p_prize_id: pizza })
+  await open(page, itay, 'prizes')
+
+  const vote = region(page, 'הצבעה משפחתית')
+  await expect(vote).toContainText('הצעה של נועה')
+  await expect(vote.getByTestId('yes')).toContainText('נועה')
+  await expect(vote.getByTestId('waiting')).toContainText('איתי')
+  await expect(vote.getByTestId('waiting')).toContainText('מיה')
+
+  await vote.getByRole('button', { name: 'אני בעד' }).click()
+  await expect(vote.getByTestId('yes')).toContainText('איתי')
+  await expect(vote.getByRole('button')).toHaveCount(0)
+
+  await signIn(page.context(), mia)
+  await page.reload()
+  await vote.getByRole('button', { name: 'לא הפעם' }).click()
+  await expect(dialog(page)).toContainText('לכולם')
+  await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  await expect(vote).toBeVisible()
+  await vote.getByRole('button', { name: 'לא הפעם' }).click()
+  await dialog(page).getByRole('button', { name: 'לבטל את ההצעה' }).click()
+  await expect(vote).toHaveCount(0)
+})
+
+test('champions: titles, and the ranking for the week and for all time', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay, mia] = home.kids
+  await home.give(20, noa)
+  await home.give(20, itay)
+  await home.give(5, mia)
+  await home.sql(`update public.ledger set week_start = week_start - 7`)
+  await home.give(7, mia)
+  await home.sql(`with h as (select household_id as id from public.members limit 1)
+    insert into public.week_results (household_id, week_start) select id, app.week_of(now()) - 7 from h`)
+  for (const [kid, category] of [[noa, null], [noa, 'כביסה'], [itay, 'כביסה']] as const)
+    await home.sql(`insert into public.titles (household_id, week_start, category, member_id)
+      select household_id, app.week_of(now()) - 7, $2, id from public.members where id = $1`, [kid.memberId, category])
+  await open(page, mia, 'champions')
+
+  const titles = region(page, 'התארים האחרונים')
+  await expect(titles.getByRole('article', { name: 'אלוף המטלות' })).toContainText('נועה')
+  await expect(titles.getByRole('article', { name: 'אלופי כביסה' })).toContainText('איתי')
+
+  const rows = region(page, 'הדירוג').getByRole('listitem')
+  await expect(page.getByRole('button', { name: 'השבוע' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(rows.first()).toContainText('מיה')
+  await page.getByRole('button', { name: 'בכל הזמנים' }).click()
+  await expect(rows.nth(0)).toContainText('מקום 1')
+  await expect(rows.nth(1)).toContainText('מקום 1')
+  await expect(rows.nth(2)).toContainText('מקום 3')
+  await expect(rows.nth(2)).toContainText('12 🪙')
+  await expect(page.getByText('קניות לא מורידות במקום')).toBeVisible()
+})
+
+/** A home with everything on every screen, with long names and big numbers. */
+async function fullHome(request: Parameters<typeof makeHome>[0]) {
+  const home = await makeHome(request, ['אביגיל-שושנה בת-ציון', 'איתי', 'מיה'])
+  const [a, b] = home.kids
+  const long = { personalValue: 9999, groupValue: 9999, buyoutPrice: 9999, category: 'קיפולוסידורהכביסההגדולה' }
+  const tasks = []
+  for (let i = 1; i <= 6; i++) tasks.push(await home.addTask({ ...long, name: `קיפול וסידור כל הכביסה של כל המשפחה ${i}` }))
+  await home.give(9999, a)
+  await home.give(9999)
+  await a.rpc('claim_task', { p_task_id: tasks[0] })
+  await a.rpc('claim_task', { p_task_id: tasks[1] })
+  await a.rpc('request_buyout', { p_task_id: tasks[1] })
+  await b.rpc('claim_task', { p_task_id: tasks[2] })
+  await a.rpc('claim_task', { p_task_id: tasks[3] })
+  await a.rpc('submit_task', { p_task_id: tasks[3] })
+  await home.owner.rpc('approve_task', { p_task_id: tasks[3] })
+  const own = await home.addPrize({ name: 'יוגורט קפוא עם כל התוספות שיש בעולם', kind: 'personal', price: 100000 })
+  await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 1 })
+  const family = await home.addPrize({ name: 'ערב משחקי קופסה עם כל המשפחה המורחבת', kind: 'family', price: 9999 })
+  await b.rpc('propose_prize', { p_prize_id: family })
+  return { ...home, own }
+}
+
+/** What sticks out of the screen, and which things to tap are too small. */
+const faults = (page: Page) => page.evaluate(() => {
+  const wide = document.documentElement.scrollWidth - innerWidth
+  const small = [...document.querySelectorAll('button, a, summary')]
+    .map(e => ({ text: e.textContent, box: e.getBoundingClientRect() }))
+    .filter(({ box }) => box.width > 0 && (box.width < 44 || box.height < 44))
+    .map(({ text, box }) => `${text} ${box.width}x${box.height}`)
+  return { wide: Math.max(0, wide), small }
+})
+
+test('nothing overflows at 320px, and tap targets are at least 44px', async ({ page, request }) => {
+  const home = await fullHome(request)
+  await page.setViewportSize({ width: 320, height: 640 })
+  for (const who of [home.kids[0], home.owner]) {
+    await signIn(page.context(), who)
+    for (const tab of ['board', 'prizes', 'champions']) {
+      await page.goto(`/?tab=${tab}`)
+      await expect(page.locator('main section').first()).toBeVisible()
+      for (const summary of await page.locator('summary').all()) await summary.click()
+      expect(await faults(page), tab).toEqual({ wide: 0, small: [] })
+    }
+  }
+})
+
+test('a parent sees the screens with nothing to claim, buy or vote on', async ({ page, request }) => {
+  const home = await fullHome(request)
+  await open(page, home.owner)
+  await expect(balances(page)).toContainText('איתי')
+  await expect(balances(page)).toContainText('💎')
+  await expect(region(page, 'המטלות שלי')).toHaveCount(0)
+  await expect(region(page, 'מה קורה עכשיו')).toContainText('איתי')
+  await expect(region(page, 'פנויות בלוח').getByRole('article').first()).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+  await page.getByRole('link', { name: 'היכל הפרסים' }).click()
+  await expect(region(page, 'הצבעה משפחתית')).toBeVisible()
+  await expect(card(page, 'משקה ריבר')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+})

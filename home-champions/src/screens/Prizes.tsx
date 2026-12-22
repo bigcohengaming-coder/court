@@ -1,6 +1,156 @@
-import type { Act, ActiveState } from '../types'
-import { EmptyState } from '../ui'
+import { useState } from 'preact/hooks'
+import type { Act, ActiveState, Prize, Purchase } from '../types'
+import { Balances, Button, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
-export function Prizes(_: { state: ActiveState; act: Act }) {
-  return <EmptyState icon="🎁" title="היכל הפרסים" />
+type CardProps = {
+  prize: Prize
+  /** What there is to pay it with; null where no one balance applies, as for a parent. */
+  have: number | null
+  /** The button's words; null for a parent. */
+  buy: string | null
+  proposed?: boolean
+  onBuy: () => void
+}
+
+function PrizeCard({ prize, have, buy, proposed, onBuy }: CardProps) {
+  const family = prize.kind === 'family'
+  const short = have === null ? 0 : prize.price - have
+  return (
+    <article class="card" aria-label={prize.name}>
+      <div class="title-row">
+        <span class="icon" aria-hidden="true">{prize.icon}</span>
+        <h3><bdi>{prize.name}</bdi></h3>
+        {family ? <Gems amount={prize.price} /> : <Coins amount={prize.price} />}
+      </div>
+      {have !== null && (
+        <progress class={family ? 'gem' : 'coin'} max={prize.price} value={Math.max(0, Math.min(have, prize.price))}
+          aria-label="כמה כבר נאסף" />
+      )}
+      {proposed
+        ? <p class="status">🗳️ בהצבעה עכשיו, למעלה</p>
+        : <>
+          {short > 0 && <Missing amount={short} icon={family ? '💎' : '🪙'} />}
+          {buy && <div class="actions"><Button disabled={short > 0} onClick={onBuy}>{buy}</Button></div>}
+        </>}
+    </article>
+  )
+}
+
+function Proposal({ purchase, state, act, onNo }: { purchase: Purchase; state: ActiveState; act: Act; onNo: () => void }) {
+  const { me, members, balances } = state
+  const children = members.filter(m => m.role === 'child' && m.status === 'active')
+  const yes = children.filter(c => purchase.votes.includes(c.id))
+  const waiting = children.filter(c => !purchase.votes.includes(c.id))
+  const names = (list: typeof children) =>
+    list.map((c, i) => <span key={c.id}>{i > 0 && ', '}<bdi>{c.name}</bdi></span>)
+  return (
+    <article class="card proposal" aria-label={purchase.name}>
+      <div class="title-row">
+        <span class="icon" aria-hidden="true">{purchase.icon}</span>
+        <h3><bdi>{purchase.name}</bdi></h3>
+        <Gems amount={purchase.price} />
+      </div>
+      <p class="quiet">הצעה של <Name members={members} id={purchase.requestedBy} />. קונים רק אם כולם בעד.</p>
+      <p data-testid="yes">✅ בעד: {names(yes)}</p>
+      <p data-testid="waiting">⏳ עוד לא הצביעו: {names(waiting)}</p>
+      {balances.group < purchase.price && (
+        <p class="missing">אין כרגע מספיק 💎 בקופה. אם לא יהיו מספיק באישור האחרון, ההצעה תתבטל.</p>
+      )}
+      {me.role === 'child' && (purchase.votes.includes(me.id)
+        ? <p class="status">ההצבעה שלך נרשמה. מחכים לשאר.</p>
+        : <div class="actions">
+          <Button onClick={() => { void act('vote_prize', { p_purchase_id: purchase.id, p_yes: true }) }}>אני בעד</Button>
+          <Button variant="plain" onClick={onNo}>לא הפעם</Button>
+        </div>)}
+    </article>
+  )
+}
+
+function Purchases({ title, list, state }: { title: string; list: Purchase[]; state: ActiveState }) {
+  if (!list.length) return null
+  return (
+    <Section title={title}>
+      <ul class="rows">
+        {list.map(p => (
+          <li key={p.id}>
+            <span aria-hidden="true">{p.icon}</span>
+            <span>
+              <bdi>{p.name}</bdi>
+              <small>{p.kind === 'family' ? 'לכל המשפחה' : <Name members={state.members} id={p.requestedBy} />}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
+  const { me, members, balances, prizes, purchases } = state
+  const child = me.role === 'child'
+  const balance = balances.personal[me.id] ?? 0
+  const onlyChild = members.filter(m => m.role === 'child' && m.status === 'active').length === 1
+  const proposals = purchases.filter(p => p.status === 'proposed')
+
+  const [buying, setBuying] = useState<string | null>(null)
+  const [refusing, setRefusing] = useState<string | null>(null)
+  // Each is gone once it can no longer be done, which closes its dialog.
+  const buy = prizes.find(z => z.id === buying && z.price <= (z.kind === 'family' ? balances.group : balance)
+    && !proposals.some(p => p.prizeId === z.id))
+  const refused = proposals.find(p => p.id === refusing && !p.votes.includes(me.id))
+
+  const shelf = (kind: Prize['kind'], title: string) => {
+    const list = prizes.filter(z => z.kind === kind)
+    return (
+      <Section title={title}>
+        {list.map(z => (
+          <PrizeCard key={z.id} prize={z}
+            have={kind === 'family' ? balances.group : child ? balance : null}
+            buy={child ? (kind === 'family' ? 'להציע לכולם' : 'לקנות') : null}
+            proposed={proposals.some(p => p.prizeId === z.id)}
+            onBuy={() => setBuying(z.id)} />
+        ))}
+        {!list.length && (
+          <p class="quiet">{child ? 'עוד אין כאן פרסים. אפשר לבקש מההורים להוסיף.' : 'עוד אין כאן פרסים. מוסיפים בלשונית ״הורים״.'}</p>
+        )}
+      </Section>
+    )
+  }
+
+  return (
+    <>
+      <Balances state={state} />
+      {proposals.length > 0 && (
+        <Section title="הצבעה משפחתית">
+          {proposals.map(p => <Proposal key={p.id} purchase={p} state={state} act={act} onNo={() => setRefusing(p.id)} />)}
+        </Section>
+      )}
+      {shelf('personal', child ? 'הפרסים שלי' : 'פרסים אישיים')}
+      {shelf('family', 'פרסים משפחתיים')}
+      <Purchases title="ממתינים למסירה" list={purchases.filter(p => p.status === 'to_give')} state={state} />
+      <Purchases title="ניתנו לאחרונה" list={purchases.filter(p => p.status === 'given').reverse()} state={state} />
+
+      <ConfirmDialog open={buy !== undefined} onClose={() => setBuying(null)}
+        title={buy?.kind === 'family' ? 'להציע לכולם?' : 'לקנות?'}
+        confirm={buy?.kind === 'family' ? 'להציע' : 'לקנות'}
+        onConfirm={() => act(buy!.kind === 'family' ? 'propose_prize' : 'buy_prize', { p_prize_id: buy!.id })}>
+        {buy && <>
+          <p><span aria-hidden="true">{buy.icon}</span> <bdi>{buy.name}</bdi></p>
+          {buy.kind === 'personal'
+            ? <p>המחיר: <span class="nowrap"><bdi>{buy.price}</bdi> 🪙.</span> יישארו לך <span class="nowrap"><bdi>{balance - buy.price}</bdi> 🪙.</span></p>
+            : <p>
+              המחיר: <bdi>{buy.price}</bdi> 💎 מהקופה. {onlyChild
+                ? 'הקנייה מתבצעת מיד.'
+                : 'ההצעה היא כבר האישור שלך. הקנייה תתבצע רק אחרי שכל הילדים יאשרו.'}
+            </p>}
+        </>}
+      </ConfirmDialog>
+
+      <ConfirmDialog open={refused !== undefined} onClose={() => setRefusing(null)}
+        title="לבטל את ההצעה?" confirm="לבטל את ההצעה" variant="danger"
+        onConfirm={() => act('vote_prize', { p_purchase_id: refused!.id, p_yes: false })}>
+        {refused && <p>״לא הפעם״ מבטל את ההצעה של <bdi>{refused.name}</bdi> לכולם.</p>}
+      </ConfirmDialog>
+    </>
+  )
 }
