@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks'
+import { useListGuard } from '../guard'
 import type { Act, ActiveState, Prize, Purchase } from '../types'
 import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
@@ -92,6 +93,12 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
   const onlyChild = members.filter(m => m.role === 'child' && m.status === 'active').length === 1
   const proposals = purchases.filter(p => p.status === 'proposed')
 
+  // Proposals come and go above the shelves, and a line of what is missing moves what is under it.
+  const guard = useListGuard(JSON.stringify([
+    proposals.map(p => [p.id, p.votes.length, balances.group < p.price]),
+    prizes.map(z => [z.id, z.price > (z.kind === 'family' ? balances.group : balance)])
+  ]), act)
+
   const [buying, setBuying] = useState<string | null>(null)
   const [refusing, setRefusing] = useState<string | null>(null)
   // Each is gone once it can no longer be done, which closes its dialog.
@@ -120,13 +127,15 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
   return (
     <>
       <Balances state={state} />
+      <div {...guard.props}>
       {proposals.length > 0 && (
         <Section title="הצבעה משפחתית">
-          {proposals.map(p => <Proposal key={p.id} purchase={p} state={state} act={act} onNo={() => setRefusing(p.id)} />)}
+          {proposals.map(p => <Proposal key={p.id} purchase={p} state={state} act={guard.act} onNo={() => setRefusing(p.id)} />)}
         </Section>
       )}
       {shelf('personal', child ? 'הפרסים שלי' : 'פרסים אישיים')}
       {shelf('family', 'פרסים משפחתיים')}
+      </div>
       <Purchases title="ממתינים למסירה" list={purchases.filter(p => p.status === 'to_give')} state={state} />
       <Purchases title="ניתנו לאחרונה" list={purchases.filter(p => p.status === 'given').reverse()} state={state} />
 

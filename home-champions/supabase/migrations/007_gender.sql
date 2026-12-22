@@ -69,7 +69,7 @@ select app.expose(f) from unnest(array['decide_member', 'set_member_role']) f;
 
 ---------------------------------------------------------------------------- state
 
--- As in 002, except that each member also has a gender.
+-- As in 002, except that each member also has a gender, and `me` the seconds the parent area stays open.
 create or replace function public.get_state() returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   m public.members := app.me();
@@ -91,6 +91,10 @@ begin
       'id', m.id, 'name', m.name, 'role', m.role, 'status', m.status,
       'isOwner', is_owner, 'parentUntil', (
         select s.expires_at from public.parent_sessions s
+        where s.user_id = m.user_id and s.expires_at > now() and m.role = 'parent'),
+      -- The phone counts this down, whatever its own clock says.
+      'parentSecondsLeft', (
+        select floor(extract(epoch from s.expires_at - now()))::int from public.parent_sessions s
         where s.user_id = m.user_id and s.expires_at > now() and m.role = 'parent')),
     'household', jsonb_build_object(
       'id', h.id, 'name', h.name, 'syncKey', h.sync_key,
@@ -105,6 +109,27 @@ begin
       where x.household_id = h.id and (x.status = 'active' or (is_owner and x.status = 'pending')))
   ) || app.state_extra(m);
 end $$;
+
+---------------------------------------------------------------------------- titles
+
+-- The gender a title was won with, for a winner who is no longer a child and so has none.
+alter table public.titles add column gender text check (gender in ('male', 'female'));
+
+-- As in 006, with the gender.
+create or replace function app.latest_titles(household_id uuid) returns jsonb language sql stable set search_path = '' as $$
+  select jsonb_build_object(
+    'weekStart', r.week_start,
+    'items', coalesce((
+      select jsonb_agg(jsonb_build_object('category', t.category, 'memberId', t.member_id,
+                                          'gender', coalesce(m.gender, t.gender))
+                       order by t.category nulls first, m.name, m.id)
+      from public.titles t join public.members m on m.id = t.member_id
+      where t.household_id = r.household_id and t.week_start = r.week_start and m.status = 'active'), '[]'::jsonb))
+  from public.week_results r
+  where r.household_id = latest_titles.household_id
+  order by r.week_start desc
+  limit 1
+$$;
 
 ---------------------------------------------------------------------------- notifications
 
@@ -140,7 +165,7 @@ begin
   end if;
 end $$;
 
--- As in 006, reworded.
+-- As in 006, reworded, and keeping each winner's gender.
 create or replace function app.announce_titles(h public.households, at_time timestamptz) returns boolean
 language plpgsql set search_path = '' as $$
 declare
@@ -156,8 +181,8 @@ begin
     return false;
   end if;
 
-  insert into public.titles (household_id, week_start, category, member_id)
-  select h.id, week, r.category, r.assignee_id
+  insert into public.titles (household_id, week_start, category, member_id, gender)
+  select h.id, week, r.category, r.assignee_id, (select m.gender from public.members m where m.id = r.assignee_id)
   from (
     select t.category, t.assignee_id,
       rank() over (partition by t.category order by count(*) desc) as place

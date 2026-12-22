@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
+import { useListGuard } from '../guard'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
 import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
 
@@ -66,6 +67,11 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
   const others = tasks.filter(t => DOING[t.status] && !isMine(t))
   const done = tasks.filter(t => t.status === 'done')
 
+  // A card that changes, leaves or arrives moves the buttons below it.
+  const guard = useListGuard(JSON.stringify([
+    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id)
+  ]), act)
+
   const [buying, setBuying] = useState<string | null>(null)
   // Gone once the task has moved on, which closes the dialog.
   const buyout = mine.find(t => t.id === buying && t.status === 'claimed' && balance >= t.buyoutPrice)
@@ -75,9 +81,10 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
       <h2 class="greeting">שלום, <bdi>{me.name}</bdi></h2>
       <Balances state={state} />
 
+      <div {...guard.props}>
       {child && (
         <Section title="המטלות שלי">
-          {mine.map(t => <MyTask key={t.id} task={t} balance={balance} act={act} onBuyout={() => setBuying(t.id)} />)}
+          {mine.map(t => <MyTask key={t.id} task={t} balance={balance} act={guard.act} onBuyout={() => setBuying(t.id)} />)}
           {!mine.length && (
             <p class="quiet">{open.length ? 'אין אצלך מטלות כרגע. אפשר לבחור אחת מהפנויות.' : 'אין אצלך מטלות כרגע.'}</p>
           )}
@@ -88,7 +95,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
         {open.map(t => (
           <TaskCard key={t.id} task={t}>
             {child && (
-              <div class="actions"><Button onClick={() => { void act('claim_task', { p_task_id: t.id }) }}>אני על זה!</Button></div>
+              <div class="actions"><Button onClick={() => { void guard.act('claim_task', { p_task_id: t.id }) }}>אני על זה!</Button></div>
             )}
           </TaskCard>
         ))}
@@ -98,6 +105,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
           </p>
         )}
       </Section>
+      </div>
 
       {others.length > 0 && (
         <Section title={child ? 'מה קורה בבית' : 'מה קורה עכשיו'}>

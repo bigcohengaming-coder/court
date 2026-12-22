@@ -20,7 +20,7 @@ function LatestTitles({ titles, state: { me, members } }: { titles: Titles | nul
       {titles && <p class="quiet">לשבוע {weekDates(titles.weekStart)}</p>}
       {categories.map(category => {
         const winners = titles!.items.filter(t => t.category === category)
-        const girls = winners.every(w => members.find(m => m.id === w.memberId)?.gender === 'female')
+        const girls = winners.every(w => w.gender === 'female')
         const [one, many] = girls ? ['אלופת', 'אלופות'] : ['אלוף', 'אלופי']
         const name = `${winners.length > 1 ? many : one} ${category ?? 'המטלות'}`
         return (

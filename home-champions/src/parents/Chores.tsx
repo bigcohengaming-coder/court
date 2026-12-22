@@ -1,5 +1,6 @@
 // The chores: what appears on the board, and who gets asked to do it.
 import { useRef, useState } from 'preact/hooks'
+import { useListGuard } from '../guard'
 import type { Act, ActiveState, Chore } from '../types'
 import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Section, Starters } from '../ui'
 
@@ -53,7 +54,7 @@ function ChoreForm({ chore, categories, act, onDone }: {
     if (!category.trim()) wrong.category = 'צריך סוג, למשל כביסה.'
     if (!whole(personal, 0)) wrong.personal = 'מספר שלם, עד 10,000.'
     if (!whole(group, 0)) wrong.group = 'מספר שלם, עד 10,000.'
-    if (price && !whole(price, 1)) wrong.price = 'מספר שלם, מ-1 עד 10,000.'
+    if (price !== null && !whole(price, 1)) wrong.price = 'מספר שלם, מ-1 עד 10,000.'
     if (recurrence === 'weekdays' && !days.length) wrong.days = 'בוחרים לפחות יום אחד.'
     setErrors(wrong)
     if (Object.keys(wrong).length) {
@@ -62,7 +63,7 @@ function ChoreForm({ chore, categories, act, onDone }: {
     }
     const p = {
       id: chore?.id, name, icon, category, recurrence, weekdays: days,
-      personalValue: Number(personal), groupValue: Number(group), buyoutPrice: price ? Number(price) : null
+      personalValue: Number(personal), groupValue: Number(group), buyoutPrice: price === null ? null : Number(price)
     }
     if ((await act('save_chore', { p })).ok) onDone()
   }
@@ -115,8 +116,10 @@ function ChoreForm({ chore, categories, act, onDone }: {
   )
 }
 
-export function Chores({ state: { chores = [], tasks, members }, act, locked }: {
+export function Chores({ state: { chores = [], tasks, members }, act, locked, shape }: {
   state: ActiveState; act: Act; locked: boolean
+  /** Changes whenever something above or in this section moves. */
+  shape: string
 }) {
   /** A chore's id, or 'new'. */
   const [editing, setEditing] = useState<string | null>(null)
@@ -133,16 +136,20 @@ export function Chores({ state: { chores = [], tasks, members }, act, locked }: 
   if (!chores.length) offering.current = true
   const examples = offering.current ? EXAMPLES.filter(x => !chores.some(c => c.name === x.name)) : []
 
+  const guard = useListGuard(shape, act)
+
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
 
   return (
     <Section title="מטלות">
       <div class="wide"><Button onClick={() => setEditing('new')}>מטלה חדשה</Button></div>
-      <Starters items={examples.map(x => ({
-        name: x.name, icon: x.icon, detail: `${when(x)} · ${x.personalValue} 🪙 · ${x.groupValue} 💎`,
-        add: () => { void act('save_chore', { p: x }) }
-      }))} />
+      <div {...guard.props}>
+        <Starters items={examples.map(x => ({
+          name: x.name, icon: x.icon, detail: `${when(x)} · ${x.personalValue} 🪙 · ${x.groupValue} 💎`,
+          add: () => { void guard.act('save_chore', { p: x }) }
+        }))} />
+      </div>
       {chores.map(c => {
         const task = open.find(t => t.choreId === c.id)
         return (

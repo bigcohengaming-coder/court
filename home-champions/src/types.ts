@@ -9,6 +9,10 @@ export type Me = {
   id: string; name: string; role: Role; status: 'active'; isOwner: boolean
   /** When the parent area locks again; null while locked. */
   parentUntil: string | null
+  /** The same as time left, by the server's clock; null while locked. */
+  parentSecondsLeft: number | null
+  /** When this phone received that, by its own clock. Added by the store. */
+  receivedAt?: number
 }
 
 export type Household = {
@@ -52,7 +56,7 @@ export type Rank = { memberId: string; coins: number }
 export type Titles = {
   weekStart: string
   /** A null category is the title for the most tasks of any kind. */
-  items: { category: string | null; memberId: string }[]
+  items: { category: string | null; memberId: string; gender: Gender | null }[]
 }
 
 export type Chore = {

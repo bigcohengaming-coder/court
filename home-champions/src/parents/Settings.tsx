@@ -8,6 +8,7 @@ function HomeForm({ state: { household }, act }: { state: ActiveState; act: Act 
   // Only what was changed here; the rest keeps following the home.
   const [draft, setDraft] = useState<{ name?: string; open?: string; mine?: string }>({})
   const [saved, setSaved] = useState(false)
+  const [errors, setErrors] = useState<typeof draft>({})
   const name = draft.name ?? household.name
   const open = draft.open ?? household.remindOpenAt
   const mine = draft.mine ?? household.remindMineAt
@@ -15,15 +16,24 @@ function HomeForm({ state: { household }, act }: { state: ActiveState; act: Act 
 
   const save = async (e: Event) => {
     e.preventDefault()
-    const r = await act('update_settings', { p_name: name, p_remind_open_at: open || null, p_remind_mine_at: mine || null })
+    const length = [...name.trim()].length
+    const wrong: typeof draft = {}
+    if (!length) wrong.name = 'איך נקרא לבית?'
+    else if (length > 30) wrong.name = 'שם הבית יכול להיות עד 30 תווים.'
+    if (!open) wrong.open = 'צריך לבחור שעה.'
+    if (!mine) wrong.mine = 'צריך לבחור שעה.'
+    setErrors(wrong)
+    setSaved(false)
+    if (Object.keys(wrong).length) return
+    const r = await act('update_settings', { p_name: name, p_remind_open_at: open, p_remind_mine_at: mine })
     if (r.ok) { setDraft({}); setSaved(true) }
   }
 
   return (
     <form class="card" noValidate onSubmit={save}>
-      <Field label="שם הבית" value={name} maxLength={30} autocomplete="off" onInput={e => edit({ name: e.currentTarget.value })} />
-      <Field label="תזכורת על מטלות פנויות" type="time" value={open} onInput={e => edit({ open: e.currentTarget.value })} />
-      <Field label="תזכורת על מטלה שלא הסתיימה" type="time" value={mine} onInput={e => edit({ mine: e.currentTarget.value })} />
+      <Field label="שם הבית" value={name} maxLength={30} autocomplete="off" error={errors.name} onInput={e => edit({ name: e.currentTarget.value })} />
+      <Field label="תזכורת על מטלות פנויות" type="time" value={open} error={errors.open} onInput={e => edit({ open: e.currentTarget.value })} />
+      <Field label="תזכורת על מטלה שלא הסתיימה" type="time" value={mine} error={errors.mine} onInput={e => edit({ mine: e.currentTarget.value })} />
       <Button type="submit">לשמור</Button>
       <p role="status">{saved && 'נשמר.'}</p>
     </form>

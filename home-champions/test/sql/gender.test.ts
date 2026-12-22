@@ -44,6 +44,22 @@ test('changing role or gender', async () => {
   await expect(owner.rpc('set_member_role', { p_member_id, p_role: 'child', p_gender: 'x' })).rejects.toThrow('BAD_INPUT')
 })
 
+test('a girl who became a parent is still the champion she was', async () => {
+  const { owner, kids: [noa] } = await makeHome(db, ['נועה'])
+  await db.sql(`update public.households set created_at = '2020-01-01'`)
+  const chore = await owner.rpc('save_chore', { p: {
+    name: 'כלים', icon: '🍽️', category: 'מטבח', personalValue: 1, groupValue: 1, recurrence: 'once' } })
+  const [{ id: task }] = await db.sql('select id from public.tasks where chore_id = $1', [chore])
+  await noa.rpc('claim_task', { p_task_id: task })
+  await noa.rpc('submit_task', { p_task_id: task })
+  await db.sql(`update public.tasks set submitted_at = '2026-03-03 12:00 Asia/Jerusalem'`)
+  await owner.rpc('approve_task', { p_task_id: task })
+  await db.service('run_schedule', { p_now: '2026-03-08 19:00 Asia/Jerusalem' })
+  await owner.rpc('set_member_role', { p_member_id: noa.memberId, p_role: 'parent' })
+  const { titles } = await owner.rpc('get_state')
+  expect(titles.items).toContainEqual({ category: null, memberId: noa.memberId, gender: 'female' })
+})
+
 test('the old signatures are gone', async () => {
   const rows = await db.sql(`select proname, pronargs from pg_proc
     where proname in ('decide_member', 'set_member_role') order by proname`)

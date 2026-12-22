@@ -431,3 +431,78 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
   await region(page, 'פרסים').getByRole('button', { name: 'פרס חדש' }).click()
   expect(await faults()).toEqual(fine)
 })
+
+/** The phone's clock is off by this much. */
+const skew = (page: Page, ms: number) => page.addInitScript(ms => {
+  const Real = Date
+  window.Date = class extends Real {
+    constructor(...args: unknown[]) { super(...(args.length ? args : [Real.now() + ms]) as [number]) }
+    static now() { return Real.now() + ms }
+  } as DateConstructor
+}, ms)
+
+for (const [which, ms] of [['ahead', 3_600_000], ['behind', -3_600_000]] as const) {
+  test(`a phone clock an hour ${which} does not change how long the area stays open`, async ({ page, request }) => {
+    await skew(page, ms)
+    const home = await makeHome(request)
+    await open(page, home.owner)
+    await expect(waiting(page)).toBeVisible()
+    await expect(pinField(page)).toHaveCount(0)
+    await expire(home, '3 seconds')
+    await page.evaluate(() => dispatchEvent(new Event('focus')))
+    await expect(pinField(page)).toBeVisible({ timeout: 6000 })
+  })
+}
+
+test('settings are checked field by field', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await open(page, home.owner)
+  const settings = region(page, 'הגדרות')
+  const name = settings.getByLabel('שם הבית')
+  const free = settings.getByLabel('תזכורת על מטלות פנויות')
+  const mine = settings.getByLabel('תזכורת על מטלה שלא הסתיימה')
+  await name.fill('   ')
+  await free.fill('')
+  await mine.fill('')
+  await settings.getByRole('button', { name: 'לשמור' }).click()
+  await expect(name).toHaveAccessibleDescription('איך נקרא לבית?')
+  await expect(free).toHaveAccessibleDescription('צריך לבחור שעה.')
+  await expect(mine).toHaveAccessibleDescription('צריך לבחור שעה.')
+  await expect(settings).not.toContainText('נשמר.')
+  await expect(page.locator('#app > [role=status]')).toBeEmpty()
+
+  await name.fill('הבית')
+  await free.fill('15:00')
+  await mine.fill('19:00')
+  await settings.getByRole('button', { name: 'לשמור' }).click()
+  await expect(settings).toContainText('נשמר.')
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true')
+})
+
+test('a cleared buyout price is said, not silently replaced', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await open(page, home.owner)
+  await page.getByRole('button', { name: 'מטלה חדשה' }).click()
+  await dialog(page).getByLabel('שם המטלה').fill('כביסה')
+  await dialog(page).getByLabel('סוג', { exact: true }).fill('כביסה')
+  const price = dialog(page).getByLabel('מחיר שההורה יעשה')
+  await price.fill('')
+  await price.press('Enter')
+  await expect(price).toHaveAccessibleDescription('מספר שלם, מ-1 עד 10,000.')
+  expect(await home.sql('select 1 from public.chores')).toHaveLength(0)
+})
+
+for (const [button, expected] of [
+  ['ילד', { role: 'child', gender: 'male', status: 'active' }],
+  ['הורה', { role: 'parent', gender: null, status: 'active' }],
+  ['לדחות', { role: null, gender: null, status: 'rejected' }]
+] as const) {
+  test(`a join request answered with ״${button}״`, async ({ page, request }) => {
+    const home = await makeHome(request)
+    await ask(home, 'דניאל')
+    await open(page, home.owner)
+    await card(page, 'בקשת הצטרפות: דניאל').getByRole('button', { name: button, exact: true }).click()
+    await expect(card(page, 'בקשת הצטרפות: דניאל')).toHaveCount(0)
+    expect(await home.sql(`select role, gender, status from public.members where name = 'דניאל'`)).toEqual([expected])
+  })
+}

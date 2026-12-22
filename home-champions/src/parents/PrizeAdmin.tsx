@@ -1,5 +1,6 @@
 // The prizes on sale.
 import { useRef, useState } from 'preact/hooks'
+import { useListGuard } from '../guard'
 import type { Act, ActiveState, Prize, PrizeKind } from '../types'
 import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Section, Starters } from '../ui'
 
@@ -69,7 +70,11 @@ function PrizeForm({ prize, act, onDone }: { prize: Prize | null; act: Act; onDo
   )
 }
 
-export function PrizeAdmin({ state: { prizes }, act, locked }: { state: ActiveState; act: Act; locked: boolean }) {
+export function PrizeAdmin({ state: { prizes }, act, locked, shape }: {
+  state: ActiveState; act: Act; locked: boolean
+  /** Changes whenever something above or in this section moves. */
+  shape: string
+}) {
   /** A prize's id, or 'new'. */
   const [editing, setEditing] = useState<string | null>(null)
   const [archiving, setArchiving] = useState<string | null>(null)
@@ -81,17 +86,21 @@ export function PrizeAdmin({ state: { prizes }, act, locked }: { state: ActiveSt
   if (!prizes.length) offering.current = true
   const examples = offering.current ? EXAMPLES.filter(x => !prizes.some(p => p.name === x.name)) : []
 
+  const guard = useListGuard(shape, act)
+
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
 
   return (
     <Section title="פרסים">
       <div class="wide"><Button onClick={() => setEditing('new')}>פרס חדש</Button></div>
-      <Starters items={examples.map(x => ({
-        name: x.name, icon: x.icon,
-        detail: `${x.kind === 'family' ? 'משפחתי' : 'אישי'} · ${x.price} ${x.kind === 'family' ? '💎' : '🪙'}`,
-        add: () => { void act('save_prize', { p: x }) }
-      }))} />
+      <div {...guard.props}>
+        <Starters items={examples.map(x => ({
+          name: x.name, icon: x.icon,
+          detail: `${x.kind === 'family' ? 'משפחתי' : 'אישי'} · ${x.price} ${x.kind === 'family' ? '💎' : '🪙'}`,
+          add: () => { void guard.act('save_prize', { p: x }) }
+        }))} />
+      </div>
       {prizes.map(p => (
         <article key={p.id} class="card" aria-label={p.name}>
           <div class="title-row">

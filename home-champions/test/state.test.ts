@@ -193,3 +193,28 @@ describe('a change of user', () => {
     expect(loads).toHaveLength(2)
   })
 })
+
+describe('the parent area countdown', () => {
+  const open: State = { me: { status: 'active', parentSecondsLeft: 600 } } as State
+
+  it('is stamped when the state arrives, and the stamp is cached with it', async () => {
+    const { store, loads, cache } = setup()
+    const before = Date.now()
+    void store.refresh()
+    loads[0].resolve(open)
+    await tick()
+    const me = store.get().state!.me as { receivedAt: number }
+    expect(me.receivedAt).toBeGreaterThanOrEqual(before)
+    expect(me.receivedAt).toBeLessThanOrEqual(Date.now())
+    expect(cache()!.state.me).toMatchObject({ receivedAt: me.receivedAt })
+  })
+
+  it('keeps the old stamp when a reopened app cannot load', async () => {
+    const stamped = { me: { ...open.me, receivedAt: 1000 } } as State
+    const { store, loads } = setup(stamped)
+    void store.refresh()
+    loads[0].reject(new AppError('OFFLINE'))
+    await tick()
+    expect(store.get().state!.me).toMatchObject({ receivedAt: 1000 })
+  })
+})

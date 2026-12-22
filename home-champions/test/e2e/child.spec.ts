@@ -432,3 +432,15 @@ test('a proposal with no yes left shows no empty yes line', async ({ page, reque
   await expect(vote.getByTestId('waiting')).toContainText('איתי')
   await expect(vote.getByTestId('yes')).toHaveCount(0)
 })
+
+test('a winner who has since become a parent keeps her title', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  await home.sql(`insert into public.week_results (household_id, week_start)
+    select household_id, app.week_of(now()) - 7 from public.members limit 1`)
+  await home.sql(`insert into public.titles (household_id, week_start, category, member_id, gender)
+    select household_id, app.week_of(now()) - 7, null, id, gender from public.members where id = $1`, [noa.memberId])
+  await home.owner.rpc('set_member_role', { p_member_id: noa.memberId, p_role: 'parent' })
+  await open(page, home.kids[1], 'champions')
+  await expect(page.getByRole('article', { name: 'אלופת המטלות', exact: true })).toContainText('נועה')
+})

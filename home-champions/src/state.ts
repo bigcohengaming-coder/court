@@ -25,6 +25,10 @@ export type Deps = {
   cache: { load(): CacheEntry | null; save(entry: CacheEntry): void; clear(): void }
 }
 
+/** Notes when a countdown arrived, so that only the time since is counted. Cached with the state. */
+const stamped = (s: State): State =>
+  isActive(s) && s.me.parentSecondsLeft != null ? { ...s, me: { ...s.me, receivedAt: Date.now() } } : s
+
 const sameCall = (name: string, args: Record<string, unknown>) =>
   JSON.stringify([name, Object.keys(args).sort().map(k => [k, args[k]])])
 
@@ -48,7 +52,7 @@ export function createStore({ call, load, user, cache }: Deps) {
     const n = ++asked, by = owner
     let change: Partial<Snapshot>, fresh: State | undefined
     try {
-      fresh = await load()
+      fresh = stamped(await load())
       change = { state: fresh, stale: false, error: null }
     } catch (e) {
       change = { stale: true, error: codeOf(e) }

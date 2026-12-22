@@ -125,11 +125,9 @@ test('titles', async () => {
   expect(await notes(a, 'titles')).toEqual([])
 
   await run('2026-03-08 19:00')
-  const items = [
-    { category: null, memberId: a.memberId },
-    { category: 'חצר', memberId: b.memberId },
-    ...[a, b].map(k => ({ category: 'כביסה', memberId: k.memberId })),
-    { category: 'מטבח', memberId: a.memberId }]
+  // נועה is a girl and איתי a boy.
+  const won = (category: string | null, k: Person) => ({ category, memberId: k.memberId, gender: k === a ? 'female' : 'male' })
+  const items = [won(null, a), won('חצר', b), won('כביסה', a), won('כביסה', b), won('מטבח', a)]
   const { titles } = await state(c)
   expect(titles.weekStart).toBe(WEEK)
   expect(titles.items).toHaveLength(items.length)

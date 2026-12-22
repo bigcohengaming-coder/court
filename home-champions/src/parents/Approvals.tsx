@@ -1,6 +1,7 @@
 // Everything that waits for a parent, in one list, each answered in a tap.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
+import { useListGuard } from '../guard'
 import type { Act, ActiveState, Purchase, Task } from '../types'
 import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Name, Section } from '../ui'
 import { MEMBER_KINDS } from './Members'
@@ -54,6 +55,13 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   const undo = approved.find(t => t.id === undoing)
   const fresh = approved.find(t => t.id === justApproved)
 
+  // All that can move a button here: what waits, a warning that appears, and the bar.
+  const guard = useListGuard(JSON.stringify([
+    [...joins, ...submitted, ...asked, ...ours, ...prizes].map(x => x.id),
+    asked.map(t => (balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice),
+    fresh?.id
+  ]), act)
+
   useEffect(() => {
     if (!justApproved) return
     const timer = setTimeout(() => setJustApproved(null), UNDO_FOR)
@@ -61,7 +69,7 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   }, [justApproved])
 
   const approve = async (t: Task) => {
-    if ((await act('approve_task', { p_task_id: t.id })).ok) setJustApproved(t.id)
+    if ((await guard.act('approve_task', { p_task_id: t.id })).ok) setJustApproved(t.id)
   }
   const closeReject = () => { setRejecting(null); setNote('') }
   const sendBack = async (e: Event) => {
@@ -75,18 +83,19 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
 
   return (
     <Section title="מחכה לכם">
+      <div {...guard.props}>
       {joins.map(m => (
         <Item key={m.id} label={`בקשת הצטרפות: ${m.name}`} icon="👋" title={<><bdi>{m.name}</bdi> רוצה להצטרף</>}>
           <p class="quiet">איך לצרף?</p>
           <div class="switch">
             {MEMBER_KINDS.map(k => (
               <Button key={k.label} variant="plain" onClick={() => {
-                void act('decide_member', { p_member_id: m.id, p_approve: true, p_role: k.role, p_gender: k.gender })
+                void guard.act('decide_member', { p_member_id: m.id, p_approve: true, p_role: k.role, p_gender: k.gender })
               }}>{k.label}</Button>
             ))}
           </div>
           <button type="button" class="link" onClick={() => {
-            void act('decide_member', { p_member_id: m.id, p_approve: false, p_role: null })
+            void guard.act('decide_member', { p_member_id: m.id, p_approve: false, p_role: null })
           }}>לדחות</button>
         </Item>
       ))}
@@ -108,8 +117,8 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
           {(balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice &&
             <p class="missing">אין כרגע מספיק <CoinIcon kind="coin" /> בארנק.</p>}
           <div class="actions">
-            <Button onClick={() => { void act('decide_buyout', { p_task_id: t.id, p_accept: true }) }}>אני אעשה את זה</Button>
-            <Button variant="plain" onClick={() => { void act('decide_buyout', { p_task_id: t.id, p_accept: false }) }}>לא הפעם</Button>
+            <Button onClick={() => { void guard.act('decide_buyout', { p_task_id: t.id, p_accept: true }) }}>אני אעשה את זה</Button>
+            <Button variant="plain" onClick={() => { void guard.act('decide_buyout', { p_task_id: t.id, p_accept: false }) }}>לא הפעם</Button>
           </div>
         </Item>
       ))}
@@ -117,14 +126,14 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
       {ours.map(t => (
         <Item key={t.id} label={t.name} icon={t.icon} title={<bdi>{t.name}</bdi>}>
           <p>אצל ההורים, לבקשת {who(t.assigneeId)}</p>
-          <div class="actions"><Button onClick={() => { void act('finish_parent_task', { p_task_id: t.id }) }}>סיימתי</Button></div>
+          <div class="actions"><Button onClick={() => { void guard.act('finish_parent_task', { p_task_id: t.id }) }}>סיימתי</Button></div>
         </Item>
       ))}
 
       {prizes.map(p => (
         <Item key={p.id} label={p.name} icon={p.icon} title={<bdi>{p.name}</bdi>}>
           <p>{forWhom(p)} · מחכה למסירה</p>
-          <div class="actions"><Button onClick={() => { void act('mark_given', { p_purchase_id: p.id }) }}>נתתי</Button></div>
+          <div class="actions"><Button onClick={() => { void guard.act('mark_given', { p_purchase_id: p.id }) }}>נתתי</Button></div>
           <button type="button" class="link" onClick={() => setCancelling(p.id)}>לבטל ולהחזיר מטבעות</button>
         </Item>
       ))}
@@ -152,9 +161,10 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
           <span>אושר: <bdi>{fresh.name}</bdi></span>
           <Button variant="plain" onClick={() => {
             setJustApproved(null)
-            void act('undo_approval', { p_task_id: fresh.id })
+            void guard.act('undo_approval', { p_task_id: fresh.id })
           }}>ביטול</Button>
         </>}
+      </div>
       </div>
 
       <Dialog open={reject !== undefined && !locked} title="להחזיר את המטלה?" onClose={unlessLocked(closeReject)}>
