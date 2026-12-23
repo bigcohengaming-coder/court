@@ -16,7 +16,8 @@ const copy = {
   BLOCKED: 'יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.',
   USERNAME_TAKEN: 'שם המשתמש הזה כבר תפוס. בחרו שם אחר.',
   BAD_USERNAME: 'שם משתמש הוא 2 עד 20 תווים: אותיות בעברית או באנגלית, ספרות, נקודה, מקף או קו תחתון.',
-  invalid_credentials: 'שם המשתמש, האימייל או הסיסמה לא נכונים.'
+  GOOGLE_OFF: 'הכניסה עם Google עוד לא הופעלה בשרת. מי שהקים את האפליקציה יכול להפעיל אותה ב-Supabase.',
+  invalid_credentials: 'שם המשתמש או הסיסמה לא נכונים.'
 }
 
 describe('messageFor', () => {
@@ -30,23 +31,11 @@ describe('messageFor', () => {
 })
 
 describe('sign-in failures', () => {
-  it.each(['invalid_credentials', 'user_already_exists', 'email_exists', 'email_address_invalid', 'weak_password',
-    'email_not_confirmed', 'over_request_rate_limit', 'over_email_send_rate_limit', 'email_address_not_authorized'])(
+  it.each(['invalid_credentials', 'weak_password', 'over_request_rate_limit'])(
     '%s has its own Hebrew message', code => {
       expect(messageFor(code)).not.toBe(messageFor('UNKNOWN'))
       expect(messageFor(code)).toMatch(/[א-ת]/)
     })
-})
-
-it('a registered email is sent to the button that the first screen has', () => {
-  for (const code of ['user_already_exists', 'email_exists']) expect(messageFor(code)).toContain('״כבר יש לי משתמש״')
-})
-
-describe('mail limits', () => {
-  it('says to wait about an hour, and which address the built-in mailer can reach', () => {
-    expect(messageFor('over_email_send_rate_limit')).toMatch(/מיילים.*שעה/)
-    expect(messageFor('email_address_not_authorized')).toContain('Supabase')
-  })
 })
 
 describe('toAppError', () => {

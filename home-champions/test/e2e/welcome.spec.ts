@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test'
-import { enter, newUser, PASSWORD } from './home.ts'
+import { enter, fillUser, newUser, PASSWORD, withGoogle } from './home.ts'
 
 const OFFLINE = 'אין חיבור לאינטרנט. נסו שוב.'
 const api = () => process.env.HC_API_URL!
@@ -26,28 +26,13 @@ const code = (page: Page) => page.getByLabel('קוד ההצטרפות')
 const ask = (page: Page) => button(page, 'לבקש להצטרף')
 const pending = (page: Page) => heading(page, 'ממתין לאישור')
 
-const account = async (request: APIRequestContext, data: object) =>
-  (await request.post(`${api()}/functions/v1/account`, { data })).json()
-const taken = (request: APIRequestContext, name: string) => account(request, { action: 'create', username: name, password: 'someone-else' })
-const emailAccount = (request: APIRequestContext, email = 'mom@example.com', password = PASSWORD) =>
-  request.post(`${api()}/auth`, { data: { action: 'signUp', email, password } })
+const taken = (request: APIRequestContext, username: string) =>
+  request.post(`${api()}/test/user`, { data: { username, password: 'someone-else' } })
 const count = async (request: APIRequestContext, table: string) =>
   (await (await request.post(`${api()}/test/sql`, { data: { sql: `select 1 from ${table}` } })).json()).length
 
-/** Counts the calls to the account function by what they ask for. */
-function countCalls(page: Page) {
-  const calls: Record<string, number> = {}
-  page.on('request', r => {
-    if (!r.url().endsWith('/functions/v1/account') || r.method() !== 'POST') return
-    const { action } = r.postDataJSON()
-    calls[action] = (calls[action] ?? 0) + 1
-  })
-  return calls
-}
-
-async function fillHome(page: Page, email = 'mom@example.com') {
+async function fillHome(page: Page) {
   await page.getByLabel('שם הבית').fill('משפחת כהן')
-  if (email) await page.getByLabel('אימייל').fill(email)
   await page.getByLabel('קוד סודי להורים', { exact: true }).fill('1234')
   await page.getByLabel('שוב את הקוד הסודי').fill('1234')
 }
@@ -55,7 +40,7 @@ const submitHome = (page: Page) => button(page, 'לפתוח את הבית').clic
 
 async function toOpen(page: Page) {
   await page.goto('/')
-  await newUser(page, { name: 'אמא', username: 'mom' })
+  await newUser(page, { name: 'אמא', username: 'mom', email: 'mom@example.com' })
   await button(page, 'פותחים בית חדש').click()
 }
 
@@ -109,59 +94,38 @@ test('the first screen offers a new user, or signing in', async ({ page }) => {
   await expect(page.getByRole('button')).toHaveCount(2)
 })
 
-test('a new user, then the choice, and back again with everything kept', async ({ page }) => {
-  await page.goto('/')
-  await newUser(page, { username: ' Noa.K ' })
-  await expect(button(page, 'מצטרפים עם קוד')).toBeVisible()
-  await expect(button(page, 'פותחים בית חדש')).toBeVisible()
-  await button(page, 'מצטרפים עם קוד').click()
-  await expect(code(page)).toBeVisible()
-  await expect(page.getByLabel('השם שלך')).toHaveCount(0)
-  await expect(username(page)).toHaveCount(0)
-
-  // The phone's back button goes one step back, and so does ours.
-  await page.goBack()
-  await expect(button(page, 'פותחים בית חדש')).toBeVisible()
-  await button(page, 'חזרה').click()
-  await expect(page.getByLabel('השם שלך')).toHaveValue('נועה')
-  await expect(username(page)).toHaveValue('noa.k')
-  await expect(page.getByLabel('סיסמה')).toHaveValue(PASSWORD)
-  await button(page, 'חזרה').click()
-  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
-})
-
 test('the fields say to the phone what they are', async ({ page }) => {
   await page.goto('/')
   await button(page, 'יצירת משתמש חדש').click()
+  await withGoogle(page)
+  await expect(page.getByLabel('השם שלך')).toHaveValue('נועה כהן')
   await expect(username(page)).toHaveAttribute('autocomplete', 'username')
   await expect(username(page)).toHaveAttribute('autocapitalize', 'none')
   await expect(page.getByLabel('סיסמה')).toHaveAttribute('autocomplete', 'new-password')
-  await button(page, 'חזרה').click()
+  await button(page, 'התנתקות').click()
   await button(page, 'כבר יש לי משתמש').click()
-  await expect(page.getByLabel('שם משתמש או אימייל')).toHaveAttribute('autocomplete', 'username')
+  await expect(username(page)).toHaveAttribute('autocomplete', 'username')
   await expect(page.getByLabel('סיסמה')).toHaveAttribute('autocomplete', 'current-password')
 })
 
-test('a taken username, and a bad one, are said at its field', async ({ page, request }) => {
+test('a taken username, and a bad one, are said at its field, with the rest kept', async ({ page, request }) => {
   await taken(request, 'noa')
-  const calls = countCalls(page)
   await page.goto('/')
   await newUser(page, { username: ' NOA ' })
-  await expect(username(page)).toHaveAccessibleDescription(/כבר תפוס.*״כבר יש לי משתמש״/)
+  await expect(username(page)).toHaveAccessibleDescription(/כבר תפוס/)
   await expect(username(page)).toBeFocused()
   await expect(page.getByLabel('השם שלך')).toHaveValue('נועה')
+  await expect(page.getByLabel('סיסמה')).toHaveValue(PASSWORD)
   for (const bad of ['נ', 'noa k', 'noa@home.co', 'a'.repeat(21)]) {
     await username(page).fill(bad)
-    await button(page, 'להמשיך').click()
+    await button(page, 'ליצור משתמש').click()
     await expect(username(page)).toHaveAccessibleDescription(/2 עד 20 תווים/)
   }
-  // Asked when the form is sent, not at every key; and what cannot be is not asked.
-  expect(calls).toEqual({ check: 1, sign_in: 1 })
-  await username(page).fill('נועה')
-  await button(page, 'להמשיך').click()
-  await expect(button(page, 'מצטרפים עם קוד')).toBeVisible()
-  expect(calls).toEqual({ check: 2, sign_in: 1 })
   expect(await count(request, 'public.accounts')).toBe(1)
+  await username(page).fill('נועה')
+  await button(page, 'ליצור משתמש').click()
+  await expect(button(page, 'מצטרפים עם קוד')).toBeVisible()
+  expect(await count(request, 'public.accounts')).toBe(2)
 })
 
 test('mistakes are shown on their fields', async ({ page }) => {
@@ -174,16 +138,15 @@ test('mistakes are shown on their fields', async ({ page }) => {
   await expect(password).toHaveAccessibleDescription(/לפחות 8 תווים/)
   await password.fill('א'.repeat(37))
   await page.getByLabel('השם שלך').fill('אמא')
-  await button(page, 'להמשיך').click()
+  await button(page, 'ליצור משתמש').click()
   await expect(password).toHaveAccessibleDescription(/ארוכה מדי/)
   await password.fill(PASSWORD)
-  await button(page, 'להמשיך').click()
+  await button(page, 'ליצור משתמש').click()
 
   await button(page, 'פותחים בית חדש').click()
-  await fillHome(page, 'mom')
+  await fillHome(page)
   await page.getByLabel('שוב את הקוד הסודי').fill('9999')
   await submitHome(page)
-  await expect(page.getByLabel('אימייל')).toHaveAccessibleDescription(/כתובת אימייל/)
   await expect(page.getByLabel('שוב את הקוד הסודי')).toHaveAccessibleDescription(/לא זהים/)
   await expect(page.getByLabel('קוד סודי להורים', { exact: true })).toHaveAttribute('inputmode', 'numeric')
 })
@@ -196,13 +159,21 @@ test('focus moves to the heading of each new view', async ({ page }) => {
   await expect(heading(page, 'אלופי הבית')).toBeFocused()
 })
 
-test('a reload in the middle starts again, and nothing was stored', async ({ page, request }) => {
-  await toJoin(page)
+test('a reload in the middle goes on from there, and no password was stored', async ({ page, request }) => {
+  await page.goto('/?join=ABCD2345')
+  await button(page, 'יצירת משתמש חדש').click()
+  await withGoogle(page)
+  await expect(username(page)).toBeVisible()
+  expect(new URL(page.url()).search).toBe('?join=ABCD2345')
+  await page.reload()
+  await fillUser(page)
+  await expect(heading(page, 'שלום נועה!')).toBeVisible()
+  await page.reload()
+  await button(page, 'מצטרפים עם קוד').click()
+  await expect(code(page)).toHaveValue('ABCD2345')
   const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state]))
   expect(stored).not.toContain(PASSWORD)
-  await page.reload()
-  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
-  expect(await count(request, 'public.accounts')).toBe(0)
+  expect(await count(request, 'public.accounts')).toBe(1)
 })
 
 // ------------------------------------------------------------------------- opening a home
@@ -237,9 +208,7 @@ test('without a share sheet the message is copied', async ({ page, context }) =>
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(`/?join=${joinCode}`)
 })
 
-test('a retry after a failed creation does not sign up again', async ({ page }) => {
-  let signUps = 0
-  page.on('request', r => { if (r.url().endsWith('/auth')) signUps++ })
+test('a failed creation can be tried again, with what was typed', async ({ page }) => {
   await page.route('**/rpc/create_household', route => route.abort('internetdisconnected'), { times: 1 })
   await toOpen(page)
   await fillHome(page)
@@ -249,66 +218,6 @@ test('a retry after a failed creation does not sign up again', async ({ page }) 
   expect(await page.evaluate(() => localStorage.getItem('hc.showCode'))).toBeNull()
   await submitHome(page)
   await expect(page.getByTestId('join-code')).toBeVisible()
-  expect(signUps).toBe(1)
-})
-
-test('an email that is already registered says so, and where to go', async ({ page, request }) => {
-  await emailAccount(request, 'mom@example.com', 'another-password')
-  await toOpen(page)
-  await fillHome(page)
-  await submitHome(page)
-  await expect(page.getByLabel('אימייל')).toHaveAccessibleDescription(/כבר יש חשבון.*״כבר יש לי משתמש״/)
-  await expect(page.getByLabel('שם הבית')).toHaveValue('משפחת כהן')
-})
-
-test('a username that was taken meanwhile is chosen again where the home is opened', async ({ page, request }) => {
-  await toOpen(page)
-  await fillHome(page)
-  await taken(request, 'mom')
-  await submitHome(page)
-  await expect(username(page)).toHaveAccessibleDescription(/כבר תפוס/)
-  await expect(username(page)).toHaveValue('mom')
-  await expect(page.getByLabel('שם הבית')).toHaveValue('משפחת כהן')
-  await expect(page.getByLabel('קוד סודי להורים', { exact: true })).toHaveValue('1234')
-  await username(page).fill('mom2')
-  await submitHome(page)
-  await expect(page.getByTestId('join-code')).toBeVisible()
-  expect((await rpc(page, 'get_state')).username).toBe('mom2')
-})
-
-test('an email account with no home finishes opening it, after signing in', async ({ page, request }) => {
-  await emailAccount(request)
-  await page.goto('/')
-  await button(page, 'כבר יש לי משתמש').click()
-  // The username they chose is not theirs before there is a home.
-  await expect(page.getByLabel('שם משתמש או אימייל')).toHaveAccessibleDescription(/עוד לא סיימתם לפתוח אותו.*עם האימייל/)
-  await enter(page, 'mom@example.com', 'wrong-password')
-  await expect(page.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
-  await enter(page, 'mom@example.com')
-
-  await expect(heading(page, 'פותחים בית חדש')).toBeVisible()
-  await expect(page.getByText('mom@example.com')).toBeVisible()
-  await expect(page.getByLabel('אימייל')).toHaveCount(0)
-  await expect(page.getByLabel('סיסמה')).toHaveCount(0)
-  // The same after a reload.
-  await page.reload()
-  await expect(heading(page, 'פותחים בית חדש')).toBeVisible()
-  await fillHome(page, '')
-  await page.getByLabel('השם שלך').fill('אמא')
-  await username(page).fill('Mom')
-  await submitHome(page)
-  await expect(page.getByTestId('join-code')).toBeVisible()
-  expect((await rpc(page, 'get_state')).username).toBe('mom')
-})
-
-test('an email account with no home can sign out', async ({ page, request }) => {
-  await emailAccount(request)
-  await page.goto('/')
-  await button(page, 'כבר יש לי משתמש').click()
-  await enter(page, 'mom@example.com')
-  await button(page, 'התנתקות').click()
-  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
-  expect(await page.evaluate(() => localStorage.getItem('hc.devUser'))).toBeNull()
 })
 
 // ------------------------------------------------------------------------- joining
@@ -329,12 +238,10 @@ test('a rejected request can be sent again', async ({ page, browser }) => {
   await askToJoin(child, joinCode)
   await decide(page, 'נועה', false)
   await expect(heading(child, 'הבקשה לא אושרה')).toBeVisible({ timeout: 15_000 })
-  // A home can only be opened by a user with an email.
   await expect(button(child, 'פותחים בית חדש')).toHaveCount(0)
   await expect(button(child, 'התנתקות')).toBeVisible()
   await button(child, 'לבקש שוב').click()
   await code(child).fill(joinCode.toLowerCase())
-  await child.getByLabel('השם שלך').fill('נועה')
   await ask(child).click()
   await expect(pending(child)).toBeVisible()
 })
@@ -357,36 +264,18 @@ test('a connection lost right after joining is said, and mends by itself', async
   expect(joins).toBe(1)
 })
 
-test('a wrong join code is marked on its field, and corrected without making the user again', async ({ page, browser }) => {
+test('a wrong join code is marked on its field, and corrected', async ({ page, browser }) => {
   const joinCode = await openHome(page)
   const child = await newPhone(browser)
-  const calls = countCalls(child)
   await toJoin(child)
   await code(child).fill('AAAAAAAA')
   await ask(child).click()
   await expect(code(child)).toHaveAccessibleDescription(/הקוד לא נכון/)
   await expect(code(child)).toHaveValue('AAAAAAAA')
-  // The user was made, and is signed in: nothing to go back to and make again.
-  await expect(button(child, 'חזרה')).toHaveCount(0)
   await expect(child.getByText('מחוברים בתור')).toContainText('noa')
   await code(child).fill(joinCode)
   await ask(child).click()
   await expect(pending(child)).toBeVisible()
-  expect(calls).toEqual({ check: 1, create: 1, sign_in: 1 })
-})
-
-test('a username that was taken meanwhile is chosen again where the code is', async ({ page, browser, request }) => {
-  const joinCode = await openHome(page)
-  const child = await newPhone(browser)
-  await toJoin(child, joinCode)
-  await taken(request, 'noa')
-  await ask(child).click()
-  await expect(username(child)).toHaveAccessibleDescription(/כבר תפוס/)
-  await expect(username(child)).toBeFocused()
-  await username(child).fill('noa2')
-  await ask(child).click()
-  await expect(pending(child)).toBeVisible()
-  expect((await rpc(child, 'get_state')).username).toBe('noa2')
 })
 
 test('joining offline says so and keeps what was typed', async ({ page, context }) => {
@@ -400,28 +289,22 @@ test('joining offline says so and keeps what was typed', async ({ page, context 
   await expect(pending(page)).toHaveCount(0)
 })
 
-test('a user with no home gets the join form, or signs out', async ({ page, request }) => {
+test('a user with no home gets the choice, or signs out', async ({ page, request }) => {
   await taken(request, 'noa')
   await page.goto('/?join=ABCD2345')
   await button(page, 'כבר יש לי משתמש').click()
   await enter(page, 'noa', 'someone-else')
-  await expect(heading(page, 'מצטרפים לבית')).toBeVisible()
+  await expect(button(page, 'פותחים בית חדש')).toBeVisible()
+  await button(page, 'מצטרפים עם קוד').click()
   // The link's code is not lost on the way.
   await expect(code(page)).toHaveValue('ABCD2345')
-  await expect(page.getByLabel('השם שלך')).toBeVisible()
-  await expect(button(page, 'פותחים בית חדש')).toHaveCount(0)
-  await page.reload()
-  await expect(heading(page, 'מצטרפים לבית')).toBeVisible()
   await button(page, 'התנתקות').click()
   await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
-  // Whoever comes next starts with an empty form.
-  await button(page, 'יצירת משתמש חדש').click()
-  await expect(username(page)).toHaveValue('')
 })
 
 // ------------------------------------------------------------------------- signing in
 
-test('one user on two phones: by username in Hebrew and in capitals, and by email', async ({ page, browser }) => {
+test('one user on two phones: by username in Hebrew and in capitals, and with Google', async ({ page, browser }) => {
   const joinCode = await openHome(page)
   const first = await newPhone(browser)
   await askToJoin(first, joinCode, { username: 'נועה.K' })
@@ -440,11 +323,12 @@ test('one user on two phones: by username in Hebrew and in capitals, and by emai
   await first.reload()
   await expect(first.getByText('45 🪙').first()).toBeVisible()
 
-  for (const login of ['MOM', 'mom@example.com']) {
+  for (const google of [false, true]) {
     const phone = await newPhone(browser)
     await phone.goto('/')
-    await button(phone, 'כבר יש לי משתמש').click()
-    await enter(phone, login)
+    await button(phone, google ? 'יצירת משתמש חדש' : 'כבר יש לי משתמש').click()
+    if (google) await withGoogle(phone, 'mom@example.com')
+    else await enter(phone, 'MOM')
     await expect(board(phone)).toBeVisible()
     await expect(heading(phone, 'משפחת כהן')).toBeVisible()
     await phone.context().close()
@@ -460,17 +344,17 @@ test('a sign-in shows that it is under way, and a failed one says the same whoev
   await page.goto('/')
   await button(page, 'כבר יש לי משתמש').click()
   await button(page, 'כניסה').click()
-  await expect(page.getByLabel('שם משתמש או אימייל')).toHaveAccessibleDescription(/שם משתמש/)
+  await expect(username(page)).toHaveAccessibleDescription(/שם משתמש/)
   await expect(page.getByLabel('סיסמה')).toHaveAttribute('aria-invalid', 'true')
   for (const login of ['noa', 'nobody', 'no body']) {
     await enter(page, login)
     await expect(button(page, 'רק רגע...')).toBeDisabled()
-    await expect(page.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
-    await expect(page.getByLabel('שם משתמש או אימייל')).toHaveValue(login)
+    await expect(page.getByRole('alert')).toHaveText('שם המשתמש או הסיסמה לא נכונים.')
+    await expect(username(page)).toHaveValue(login)
   }
 })
 
-test('signing in by email goes straight to the home, however slow the answer', async ({ page, browser }) => {
+test('signing in goes straight to the home, however slow the answer', async ({ page, browser }) => {
   await openHome(page)
   const phone = await newPhone(browser)
   await phone.goto('/')
@@ -479,40 +363,17 @@ test('signing in by email goes straight to the home, however slow the answer', a
     await new Promise(resolve => setTimeout(resolve, 1500))
     await route.continue()
   })
-  for (const login of ['mom@example.com', 'mom']) {
-    await phone.evaluate(() => {
-      const w = window as any
-      w.seen = []
-      new MutationObserver(() => { w.seen.push(document.querySelector('main h2')?.textContent) })
-        .observe(document.body, { childList: true, subtree: true })
-    })
-    await enter(phone, login)
-    await expect(button(phone, 'רק רגע...')).toBeVisible()
-    await expect(board(phone)).toBeVisible()
-    expect(await phone.evaluate(() => (window as any).seen)).not.toContain('פותחים בית חדש')
-    await phone.evaluate(() => { localStorage.clear(); history.replaceState(null, '', '/') })
-    await phone.reload()
-    await button(phone, 'כבר יש לי משתמש').click()
-  }
-})
-
-test('an answer about a username that comes after going back changes nothing', async ({ page }) => {
-  let answer!: () => void
-  const held = new Promise<void>(resolve => { answer = resolve })
-  await page.route('**/functions/v1/account', async route => {
-    await held
-    await route.continue()
+  await phone.evaluate(() => {
+    const w = window as any
+    w.seen = []
+    new MutationObserver(() => { w.seen.push(document.querySelector('main h2')?.textContent) })
+      .observe(document.body, { childList: true, subtree: true })
   })
-  await page.goto('/')
-  await newUser(page)
-  await expect(button(page, 'רק רגע...')).toBeVisible()
-  await button(page, 'חזרה').click()
-  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
-  const answered = page.waitForResponse('**/functions/v1/account')
-  answer()
-  await answered
-  await page.waitForTimeout(300)
-  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
+  await enter(phone, 'mom')
+  await expect(button(phone, 'רק רגע...')).toBeVisible()
+  await expect(board(phone)).toBeVisible()
+  const seen = await phone.evaluate(() => (window as any).seen)
+  for (const other of ['יצירת משתמש חדש', 'שלום אמא!']) expect(seen).not.toContain(other)
 })
 
 test('a password can be shown, and hidden again', async ({ page }) => {
@@ -533,13 +394,13 @@ test('a password can be shown, and hidden again', async ({ page }) => {
     // It did not send the form.
     await expect(page.locator('[aria-invalid]')).toHaveCount(0)
   }
-  await button(page, 'יצירת משתמש חדש').click()
-  await check()
-  await button(page, 'חזרה').click()
   await button(page, 'כבר יש לי משתמש').click()
   await check()
   await button(page, 'חזרה').click()
-  await newUser(page)
+  await button(page, 'יצירת משתמש חדש').click()
+  await withGoogle(page)
+  await check()
+  await fillUser(page)
   await button(page, 'פותחים בית חדש').click()
   await expect(button(page, 'להציג את הסיסמה')).toHaveCount(0)
 })
@@ -547,7 +408,7 @@ test('a password can be shown, and hidden again', async ({ page }) => {
 test('sending the form hides a password that was shown', async ({ page }) => {
   await page.goto('/')
   await button(page, 'כבר יש לי משתמש').click()
-  await page.getByLabel('שם משתמש או אימייל').fill('noa')
+  await username(page).fill('noa')
   const password = page.getByLabel('סיסמה')
   await password.fill('password-123')
   await button(page, 'להציג את הסיסמה').click()
@@ -574,7 +435,6 @@ test('nobody is sent to a login code, or to the old way in for the owner', async
   await expect(button(child, 'פותחים בית חדש')).toHaveCount(0)
   await button(child, 'להצטרף שוב').click()
   await code(child).fill(joinCode)
-  await child.getByLabel('השם שלך').fill('נועה')
   await ask(child).click()
   await expect(pending(child)).toBeVisible()
 })
@@ -632,7 +492,7 @@ test('an iPad that calls itself a Mac is asked to install too', async ({ browser
   await context.close()
 })
 
-test('the opening screens fit a narrow phone', async ({ page, request }) => {
+test('the opening screens fit a narrow phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   const fits = async () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
@@ -658,40 +518,14 @@ test('the opening screens fit a narrow phone', async ({ page, request }) => {
   await fits()
   await button(page, 'התנתקות').click()
   const long = `${'long-address-'.repeat(4)}@example.com`
-  await emailAccount(request, long)
-  await button(page, 'כבר יש לי משתמש').click()
-  await enter(page, long)
+  await button(page, 'יצירת משתמש חדש').click()
+  await fits()
+  await withGoogle(page, long)
   await expect(page.getByText(long)).toBeVisible()
   await fits()
 })
 
 // ------------------------------------------------------------------------- phones from before
-
-test('a phone still signed in by email, whose home was deleted, opens another with no new mail', async ({ page, request }) => {
-  const post = async (path: string, data: object, headers = {}) => (await request.post(api() + path, { data, headers })).json()
-  const { userId } = await (await emailAccount(request)).json()
-  await post('/rpc/create_household', { p_name: 'הבית הישן', p_owner_name: 'אמא', p_pin: '1234', p_username: 'old' }, { 'x-dev-user': userId })
-  // From here on an address has to be confirmed, as on the live site.
-  await post('/test/confirmation', {})
-  await page.goto('/')
-  await page.evaluate(user => localStorage.setItem('hc.devUser', user), JSON.stringify({ id: userId, email: 'mom@example.com' }))
-  await page.reload()
-  await expect(board(page)).toBeVisible()
-  await post('/test/sql', { sql: 'delete from public.accounts' })
-  await post('/test/sql', { sql: 'truncate public.households cascade' })
-  await page.reload()
-
-  await expect(heading(page, 'פותחים בית חדש')).toBeVisible()
-  await expect(page.getByText('mom@example.com')).toBeVisible()
-  await expect(page.locator('body')).not.toContainText('הבית הישן')
-  await fillHome(page, '')
-  await page.getByLabel('השם שלך').fill('אמא')
-  await username(page).fill('mom')
-  await submitHome(page)
-  await expect(page.getByTestId('join-code')).toBeVisible()
-  expect((await rpc(page, 'get_state')).username).toBe('mom')
-  expect(await post('/test/outbox', {})).toEqual([])
-})
 
 test('a phone that still has an anonymous user, with no home, makes a user and joins', async ({ page, browser, request }) => {
   const mom = await newPhone(browser)

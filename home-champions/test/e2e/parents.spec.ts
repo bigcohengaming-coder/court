@@ -409,7 +409,7 @@ test('any parent sets a new password, and only it works from then on', async ({ 
   await backTo(phone)
   await phone.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
   await enter(phone, 'noa', PASSWORD)
-  await expect(phone.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
+  await expect(phone.getByRole('alert')).toHaveText('שם המשתמש או הסיסמה לא נכונים.')
   await enter(phone, 'noa', NEW)
   await expect(phone.getByRole('heading', { name: /שלום/ })).toContainText('נועה')
   await phone.context().close()

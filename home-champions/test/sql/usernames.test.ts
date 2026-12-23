@@ -6,23 +6,15 @@ beforeEach(async () => { db = await freshDb() })
 afterEach(() => db.close())
 
 const state = (u: User) => u.rpc('get_state')
-const claim = (u: User, p_username: string) => db.service('claim_username', { p_user_id: u.id, p_username })
+const claim = (u: User, p_username: string | null, p_name = 'נועה') => u.rpc('create_account', { p_username, p_name })
 const free = (p_username: string | null) => db.service('username_free', { p_username })
 const begin = (p_username: string) => db.service('begin_sign_in', { p_username })
 const usernameOf = async (u: User) => (await db.sql('select username from public.accounts where user_id = $1', [u.id]))[0]?.username
-const open = (u: User, p_username: string | null, p_pin = '1234') =>
-  u.rpc('create_household', { p_name: 'הבית', p_owner_name: 'אמא', p_pin, p_username })
 const join = (u: User, p_code: string, p_name = 'נועה') => u.rpc('join_household', { p_code, p_name })
 const row = async (id: string) => (await db.sql('select * from public.members where id = $1', [id]))[0]
 const give = (who: Person, amount: number) => db.sql(`insert into public.ledger
   (household_id, wallet, member_id, amount, kind, week_start)
   select household_id, 'personal', id, $2, 'earn', app.week_of(now()) from public.members where id = $1`, [who.memberId, amount])
-/** Someone with an account at Supabase who has not claimed a name. */
-async function unnamed() {
-  const u = db.asUser()
-  await db.register(u.id)
-  return u
-}
 
 // ------------------------------------------------------------------------- names
 
@@ -30,8 +22,8 @@ test.each([
   ['Noa', 'noa'], ['  נועה ', 'נועה'], ['\u00a0NOA.K-1_\n', 'noa.k-1_'], ['ｎｏａ１', 'noa1'], ['אב', 'אב'], ['a'.repeat(20), 'a'.repeat(20)],
   ['םןץףך', 'םןץףך']
 ])('%j is kept as %j', async (typed, kept) => {
-  const u = await unnamed()
-  expect(await claim(u, typed)).toBe(true)
+  const u = await db.googleUser()
+  expect(await claim(u, typed)).toEqual({ ok: true })
   expect(await usernameOf(u)).toBe(kept)
   expect(await free(typed)).toBe(false)
   expect(await free(kept)).toBe(false)
@@ -40,37 +32,11 @@ test.each([
 
 test.each([null, '', ' ', 'a', ' a ', 'a'.repeat(21), 'no a', 'noa@home', 'noa!', 'é1', 'שׁיר', 'נועה\u200f', 'на', 'noa\nb'])(
   '%j is not a username', async bad => {
-    const u = await unnamed()
-    await expect(claim(u, bad as string)).rejects.toThrow('BAD_USERNAME')
+    const u = await db.googleUser()
+    await expect(claim(u, bad)).rejects.toThrow('BAD_USERNAME')
     await expect(free(bad)).rejects.toThrow('BAD_USERNAME')
     await expect(begin(bad as string)).rejects.toThrow('BAD_USERNAME')
-    await expect(open(db.asUser(), bad)).rejects.toThrow('BAD_USERNAME')
   })
-
-test('a username belongs to one user, who may claim it again', async () => {
-  const [a, b] = [await unnamed(), await unnamed()]
-  expect(await free('noa')).toBe(true)
-  expect(await claim(a, 'noa')).toBe(true)
-  expect(await claim(a, ' NOA')).toBe(true)
-  expect(await claim(b, 'Noa')).toBe(false)
-  expect(await usernameOf(b)).toBeUndefined()
-  expect(await db.sql('select 1 from public.accounts')).toHaveLength(1)
-})
-
-test('of two who claim one username at once, one gets it', async () => {
-  for (let i = 0; i < 10; i++) {
-    const both = [await unnamed(), await unnamed()]
-    const got = await Promise.all(both.map((u, n) => claim(u, n ? `noa${i}` : `NOA${i} `)))
-    expect(got.sort()).toEqual([false, true])
-  }
-})
-
-test('one user claiming a username twice at once is told yes both times', async () => {
-  for (let i = 0; i < 10; i++) {
-    const u = await unnamed()
-    expect(await Promise.all([claim(u, `noa${i}`), claim(u, `noa${i}`)])).toEqual([true, true])
-  }
-})
 
 test('deleting the user frees the username', async () => {
   const u = await db.member('noa')
@@ -106,31 +72,19 @@ test('sign-ins sent at once do not outrun the limit', async () => {
   expect(all.filter(r => r.allowed)).toHaveLength(10)
 })
 
-test('an address may make twenty users an hour, also at once', async () => {
-  const make = (p_address_hash: string) => db.service('begin_create', { p_address_hash })
-  const all = await Promise.all(Array.from({ length: 25 }, () => make('here')))
-  expect(all.filter(Boolean)).toHaveLength(20)
-  expect(await make('there')).toBe(true)
-  await db.sql(`update public.address_attempts set at = at - interval '61 minutes'`)
-  expect(await make('there')).toBe(true)
-  // What no longer counts is not kept, whoever it was.
-  expect(await db.sql('select 1 from public.address_attempts')).toHaveLength(1)
-  expect(await make('here')).toBe(true)
-})
-
 test.each([['begin_sign_in_from', 30], ['begin_check', 60]])('%s: an address has %i in fifteen minutes, also at once', async (fn, most) => {
   const from = (p_address_hash: string) => db.service(fn, { p_address_hash })
   const all = await Promise.all(Array.from({ length: most + 5 }, () => from('here')))
   expect(all.filter(Boolean)).toHaveLength(most)
   expect(await from('there')).toBe(true)
   // Each kind of call is counted by itself.
-  expect(await db.service('begin_create', { p_address_hash: 'here' })).toBe(true)
+  expect(await db.service(fn === 'begin_check' ? 'begin_sign_in_from' : 'begin_check', { p_address_hash: 'here' })).toBe(true)
   await db.sql(`update public.address_attempts set at = at - interval '14 minutes'`)
   expect(await from('here')).toBe(false)
   await db.sql(`update public.address_attempts set at = at - interval '2 minutes'`)
   expect(await from('here')).toBe(true)
-  // The hour of begin_create is not over.
-  expect(await db.sql(`select 1 from public.address_attempts where action = 'create'`)).toHaveLength(1)
+  // What no longer counts is not kept, whoever it was.
+  expect(await db.sql('select 1 from public.address_attempts where action = $1', [fn.replace(/^begin_|_from$/g, '')])).toHaveLength(1)
 })
 
 test('a sign-in that worked still counts for its address', async () => {
@@ -143,43 +97,6 @@ test('a sign-in that worked still counts for its address', async () => {
   expect(await db.service('begin_sign_in_from', { p_address_hash: 'here' })).toBe(false)
 })
 
-// ------------------------------------------------------------------------- opening a home
-
-test('opening a home claims the username, and the state carries it', async () => {
-  const u = db.asUser()
-  expect(await state(u)).toEqual({ me: null, username: null })
-  await open(u, ' Mom ')
-  expect(await state(u)).toMatchObject({ username: 'mom', me: { isOwner: true } })
-  // The answer was lost, and it is sent again: this is what the app goes on from.
-  await expect(open(u, 'mom')).rejects.toThrow('BAD_STATE')
-})
-
-test('a taken username opens nothing, and another one then does', async () => {
-  await db.member('mom')
-  const u = db.asUser()
-  await expect(open(u, 'MOM')).rejects.toThrow('USERNAME_TAKEN')
-  expect(await db.sql('select 1 from public.households')).toEqual([])
-  expect(await state(u)).toEqual({ me: null, username: null })
-  await open(u, 'mom2')
-  expect((await state(u)).username).toBe('mom2')
-})
-
-test('details that are refused leave the username free', async () => {
-  await expect(open(db.asUser(), 'mom', '12')).rejects.toThrow('BAD_INPUT')
-  expect(await free('mom')).toBe(true)
-})
-
-test('only someone with an email account opens a home', async () => {
-  const noa = await db.member('noa')
-  await expect(open(noa, 'noa')).rejects.toThrow('NOT_ALLOWED')
-  for (const claims of [{ is_anonymous: true }, { email: 'x@USER.invalid' }, { email: '' }, { email: null }])
-    await expect(open(db.asUser(undefined, claims), 'mom')).rejects.toThrow('NOT_ALLOWED')
-})
-
-test('the old way to open a home is gone', async () => {
-  expect(await db.sql(`select pronargs from pg_proc where proname = 'create_household'`)).toEqual([{ pronargs: 4 }])
-})
-
 // ------------------------------------------------------------------------- joining
 
 test('joining takes a username', async () => {
@@ -188,7 +105,7 @@ test('joining takes a username', async () => {
     await expect(join(db.asUser(undefined, claims), join_code)).rejects.toThrow('NOT_ALLOWED')
   const noa = await db.member('noa')
   expect(await join(noa, join_code)).toEqual({ ok: true })
-  expect(await state(noa)).toEqual({ me: { status: 'pending' }, username: 'noa' })
+  expect(await state(noa)).toEqual({ me: { status: 'pending' }, username: 'noa', name: 'בן בית' })
   // Sent again after a lost answer.
   await expect(join(noa, join_code)).rejects.toThrow('BAD_STATE')
 })
@@ -263,12 +180,10 @@ test('a former member of one home joins another as someone new', async () => {
 test('parents see the usernames of the home, and a child only their own', async () => {
   const { owner, parent2, kids: [noa], join_code } = await makeHome(db, ['נועה'], true)
   await join(await db.member('dan'), join_code, 'דן')
-  await db.sql('delete from public.accounts where user_id = $1', [parent2.id])
   const names = async (u: User) => Object.fromEntries((await state(u)).members.map((m: any) => [m.name, m.username]))
-  const own = { 'אמא': await usernameOf(owner), 'נועה': await usernameOf(noa), 'אבא': null }
+  const own = { 'אמא': await usernameOf(owner), 'נועה': await usernameOf(noa), 'אבא': await usernameOf(parent2) }
   expect(await names(owner)).toEqual({ ...own, 'דן': 'dan' })
   expect(await names(parent2)).toEqual(own)
-  expect((await state(parent2)).username).toBeNull()
   const seen = await state(noa)
   expect(seen.username).toBe(own['נועה'])
   for (const m of seen.members) expect(m).not.toHaveProperty('username')
@@ -344,10 +259,8 @@ test('whoever forgot has used up their tries, so a new password starts the count
 test('what the account function uses is closed to users', async () => {
   const { owner } = await makeHome(db, [])
   for (const [fn, args, sql] of [
-    ['claim_username', { p_user_id: owner.id, p_username: 'x1' }, `'${owner.id}', 'x1'`],
     ['begin_sign_in', { p_username: 'x1' }, `'x1'`],
     ['sign_in_ok', { p_username: 'x1' }, `'x1'`],
-    ['begin_create', { p_address_hash: 'x' }, `'x'`],
     ['begin_sign_in_from', { p_address_hash: 'x' }, `'x'`],
     ['begin_check', { p_address_hash: 'x' }, `'x'`],
     ['username_free', { p_username: 'x1' }, `'x1'`],

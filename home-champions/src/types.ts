@@ -1,4 +1,4 @@
-// The shape of get_state(), in migration 010, and app.state_extra in 009.
+// The shape of get_state(), in migration 011, and app.state_extra in 009.
 
 export type Role = 'child' | 'parent'
 export type Gender = 'male' | 'female'
@@ -68,9 +68,9 @@ export type Chore = {
   weekdays: number[]
 }
 
-/** The username of whoever is signed in. Missing when signed out, and in a state cached before
- * there were usernames. */
-type Own = { username?: string | null }
+/** The account of whoever is signed in, null before it is made. Missing when signed out, and in a
+ * state cached before there were such. */
+type Own = { username?: string | null; name?: string | null }
 
 export type ActiveState = Own & {
   me: Me

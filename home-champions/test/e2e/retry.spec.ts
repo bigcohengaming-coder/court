@@ -149,59 +149,33 @@ test('asking to join again goes on to the waiting screen', async ({ page, reques
   await expectOnce(page, home)
 })
 
-for (const action of ['create', 'sign_in']) {
-  test(`a new user whose ${action} answer was lost goes on by asking again`, async ({ page, request }) => {
+for (const [what, path] of [['the password', 'auth/v1/user'], ['the username', 'rpc/create_account']]) {
+  test(`a new user for whom the answer about ${what} was lost goes on by asking again`, async ({ page, request }) => {
     const home = await makeHome(request)
-    const ask = await toJoin(page, home)
-    await dropAccountAnswer(page, action)
-    await ask.click()
+    await installed(page)
+    await page.goto('/')
+    await page.route(`**/${path}`, async route => {
+      await route.fetch()
+      await route.abort('internetdisconnected')
+    }, { times: 1 })
+    await newUser(page, { name: 'תמר', username: 'tamar' })
     await expect(page.getByRole('alert')).toBeVisible()
-    await ask.click()
-    await expectOnce(page, home)
+    await page.getByRole('button', { name: 'ליצור משתמש' }).click()
+    await expect(page.getByRole('heading', { name: 'שלום תמר!' })).toBeVisible()
+    expect(await home.sql(`select name from public.accounts where username = 'tamar'`)).toEqual([{ name: 'תמר' }])
   })
 }
 
-test('the same new user typed over again, after a lost answer, is not taken', async ({ page, request }) => {
-  const home = await makeHome(request)
-  const ask = await toJoin(page, home)
-  await dropAccountAnswer(page, 'create')
-  await ask.click()
-  await expect(page.getByRole('alert')).toBeVisible()
-  for (const _ of [1, 2]) await page.getByRole('button', { name: 'חזרה' }).click()
-  await page.getByRole('button', { name: 'להמשיך' }).click()
-  await page.getByRole('button', { name: 'מצטרפים עם קוד' }).click()
-  await ask.click()
-  await expectOnce(page, home)
-})
-
-test('after a lost answer and a reload, the same details typed again go on', async ({ page, request }) => {
-  const home = await makeHome(request)
-  const ask = await toJoin(page, home)
-  await dropAccountAnswer(page, 'create')
-  await ask.click()
+test('after a lost answer and a reload, the user is there', async ({ page, request }) => {
+  await makeHome(request)
+  await installed(page)
+  await page.goto('/')
+  await dropAnswer(page, 'create_account')
+  await newUser(page, { name: 'תמר', username: 'tamar' })
   await expect(page.getByRole('alert')).toBeVisible()
   await page.reload()
-  await newUser(page, { name: 'תמר', username: 'Tamar' })
-  // The user is there already, so what is left is the code.
+  await expect(page.getByRole('heading', { name: 'שלום תמר!' })).toBeVisible()
   await expect(page.getByText('מחוברים בתור')).toContainText('tamar')
-  await expect(page.getByLabel('השם שלך')).toHaveCount(0)
-  await ask.click()
-  await expectOnce(page, home)
-  expect((await home.sql(`select name from public.members where status = 'pending'`))[0].name).toBe('תמר')
-})
-
-test('someone with a home who makes their user over again lands in it', async ({ page, request }) => {
-  const home = await makeHome(request, [])
-  const ask = await toJoin(page, home)
-  await ask.click()
-  await expectOnce(page, home)
-  const [{ id }] = await home.sql(`select id from public.members where status = 'pending'`)
-  await home.owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child', p_gender: 'female' })
-  await page.evaluate(() => { localStorage.clear(); history.replaceState(null, '', '/') })
-  await page.goto('/')
-  await newUser(page, { name: 'תמר', username: 'tamar' })
-  await expect(page.getByRole('heading', { name: /שלום/ })).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'ניווט ראשי' })).toBeVisible()
 })
 
 test('a home opened with the answer lost is not opened twice', async ({ page, request }) => {
@@ -211,7 +185,6 @@ test('a home opened with the answer lost is not opened twice', async ({ page, re
   await newUser(page, { name: 'אבא', username: 'dad' })
   await page.getByRole('button', { name: 'פותחים בית חדש' }).click()
   await page.getByLabel('שם הבית').fill('משפחת לוי')
-  await page.getByLabel('אימייל').fill('dad@example.com')
   await page.getByLabel('קוד סודי להורים', { exact: true }).fill('1234')
   await page.getByLabel('שוב את הקוד הסודי').fill('1234')
   await dropAnswer(page, 'create_household')

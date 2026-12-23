@@ -27,6 +27,14 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
     return registered.get(id)!
   }
 
+  /** Records a way in that Supabase has checked: 'google', or 'email' for a confirmed address. */
+  async function identify(id: string, provider: string, email = `${id}@example.com`) {
+    await register(id)
+    await pool.query(`insert into auth.identities (provider_id, user_id, identity_data, provider)
+      values ($1, $2, $3, $4) on conflict do nothing`,
+      [provider === 'email' ? id : `${provider}-${id}`, id, { sub: id, email, email_verified: true }, provider])
+  }
+
   const asUser = (id: string = randomUUID(), claims: object = {}): User => ({
     id, async rpc(fn, args = {}) {
       await register(id)
@@ -55,13 +63,19 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
   }
 
   return {
-    /** Someone with an email account of their own, unless the claims say otherwise. */
+    /** Someone who holds a token, and nothing more. */
     asUser,
-    /** Someone with a username and no email, as the `account` function makes them. */
-    async member(username = 'user-' + randomUUID().slice(0, 13)) {
-      const u = asUser(undefined, { email: `${randomUUID()}@user.invalid` })
-      await register(u.id)
-      if (!(await service('claim_username', { p_user_id: u.id, p_username: username }))) throw new Error('taken')
+    identify,
+    /** Someone whom Google confirmed, with no account yet. */
+    async googleUser(id?: string) {
+      const u = asUser(id)
+      await identify(u.id, 'google')
+      return u
+    },
+    /** Someone with an account. */
+    async member(username = 'user-' + randomUUID().slice(0, 13), name = 'בן בית') {
+      const u = await this.googleUser()
+      await u.rpc('create_account', { p_username: username, p_name: name })
       return u
     },
     register,
@@ -84,9 +98,8 @@ const GIRLS = ['נועה', 'מיה', 'מאיה', 'תמר']
 
 /** A home with an owner, optionally another parent, and named children. PIN is 1234. */
 export async function makeHome(db: Db, children = ['נועה', 'איתי', 'מיה'], secondParent = false) {
-  const owner = db.asUser() as Person
-  const { join_code } = await owner.rpc('create_household', {
-    p_name: 'הבית', p_owner_name: 'אמא', p_pin: '1234', p_username: 'owner-' + owner.id.slice(0, 13) })
+  const owner = await db.member() as Person
+  const { join_code } = await owner.rpc('create_household', { p_name: 'הבית', p_owner_name: 'אמא', p_pin: '1234' })
   await unlock(owner)
   owner.memberId = (await owner.rpc('get_state')).me.id
   const add = async (name: string, role: string) => {

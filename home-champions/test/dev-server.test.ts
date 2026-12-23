@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { request } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startDevServer } from './dev-server.ts'
@@ -14,13 +14,15 @@ const post = async (path: string, body: unknown, headers: Record<string, string>
   return { status: res.status, body: await res.json() as any }
 }
 const as = (id: string) => ({ 'x-dev-user': id })
-const openHome = (id: string, p_username = `mom-${id.slice(0, 8)}`) =>
-  post('/rpc/create_household', { p_name: 'הבית', p_owner_name: 'אמא', p_pin: '1234', p_username }, as(id))
+const openHome = (id: string) => post('/rpc/create_household', { p_name: 'הבית', p_owner_name: 'אמא', p_pin: '1234' }, as(id))
+/** Someone who has an account already. */
+const user = async (username = `user-${randomUUID().slice(0, 8)}`, more = {}): Promise<string> =>
+  (await post('/test/user', { username, ...more })).body.userId
 const account = (body: object, headers = {}) => post('/functions/v1/account', body, headers)
 
 describe('dev server', () => {
   it('runs RPCs as the calling user and reports the raised code', async () => {
-    const id = randomUUID()
+    const id = await user()
     expect((await openHome(id)).status).toBe(200)
     expect((await post('/rpc/get_state', {}, as(id))).body.me.name).toBe('אמא')
     expect(await openHome(id)).toEqual({ status: 400, body: { message: 'BAD_STATE' } })
@@ -28,7 +30,7 @@ describe('dev server', () => {
   })
 
   it('sends the home\'s changes to its listeners', async () => {
-    const id = randomUUID()
+    const id = await user()
     await openHome(id)
     const { syncKey } = (await post('/rpc/get_state', {}, as(id))).body.household
     const abort = new AbortController()
@@ -40,24 +42,79 @@ describe('dev server', () => {
     abort.abort()
   })
 
-  it('keeps accounts for email sign-in', async () => {
-    const mom = { email: 'a@example.com', password: 'secret1' }
-    const made = await post('/auth', { action: 'signUp', ...mom })
-    expect(await post('/auth', { action: 'signIn', ...mom })).toEqual(made)
-    expect((await post('/auth', { action: 'signUp', ...mom })).body.code).toBe('user_already_exists')
-    expect((await post('/auth', { action: 'signIn', ...mom, password: 'other12' })).body.code).toBe('invalid_credentials')
+  // ----------------------------------------------------------------------- playing Google
+
+  const VERIFIER = 'v'.repeat(56)
+  const HOME = 'http://127.0.0.1:5174'
+  const authorize = (more: Record<string, string> = {}) => `/auth/v1/authorize?${new URLSearchParams({
+    provider: 'google', redirect_to: HOME, code_challenge_method: 's256',
+    code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'), ...more })}`
+  /** What pressing a button on the page does: where it leads. */
+  async function choose(fields: Record<string, string>, at = authorize()) {
+    const page = await (await fetch(server.url + at)).text()
+    const hidden = [...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(m => [m[1], m[2].replaceAll('&amp;', '&')])
+    const res = await fetch(`${server.url}/auth/v1/callback?${new URLSearchParams([...hidden, ...Object.entries(fields)])}`, { redirect: 'manual' })
+    expect(res.status).toBe(302)
+    return new URL(res.headers.get('location')!)
+  }
+  const exchange = (code: string | null, code_verifier = VERIFIER) =>
+    post('/auth/v1/token?grant_type=pkce', { auth_code: code, code_verifier })
+  const session = async (email: string, name = 'נועה כהן') =>
+    (await exchange((await choose({ do: 'pick', email, name })).searchParams.get('code'))).body
+
+  it('comes back from Google with a code, which works once, and only with its verifier', async () => {
+    const back = await choose({ do: 'pick', email: 'Noa@example.com', name: 'נועה כהן' })
+    expect(back.origin + back.pathname + back.hash).toBe(`${HOME}/`)
+    expect([...back.searchParams.keys()]).toEqual(['code'])
+    const code = back.searchParams.get('code')
+    expect(await exchange(code, 'w'.repeat(56))).toMatchObject({ status: 400, body: { code: 'bad_code_verifier' } })
+    const { status, body } = await exchange(code)
+    expect(status).toBe(200)
+    expect(body.user).toMatchObject({ email: 'noa@example.com', app_metadata: { providers: ['google'] }, user_metadata: { full_name: 'נועה כהן' } })
+    expect(body.access_token).toBe(`dev-${body.user.id}`)
+    expect(await exchange(code)).toMatchObject({ status: 404, body: { code: 'flow_state_not_found' } })
+    // The same person the next time.
+    expect((await session('noa@example.com')).user.id).toBe(body.user.id)
+    expect((await session('dan@example.com')).user.id).not.toBe(body.user.id)
   })
 
-  it('makes users with the real account function, who join and never open a home', async () => {
-    const noa = { username: 'Noa', password: 'password-123' }
-    expect(await account({ action: 'create', ...noa })).toEqual({ status: 200, body: { ok: true } })
-    expect((await account({ action: 'create', ...noa })).body).toEqual({ error: 'USERNAME_TAKEN' })
-    expect((await account({ action: 'sign_in', ...noa, password: 'password-124' })).body).toEqual({ error: 'invalid_credentials' })
-    const { access_token } = (await account({ action: 'sign_in', ...noa, username: ' noa ' })).body
-    const id = access_token.replace('dev-', '')
-    expect((await openHome(id)).body).toEqual({ message: 'NOT_ALLOWED' })
+  it('cancelling and failing come back as Supabase says them, in the query and after the #', async () => {
+    for (const [what, said] of [['cancel', { error: 'access_denied' }], ['fail', { error: 'server_error', error_code: 'unexpected_failure' }]] as const) {
+      const { searchParams, hash } = await choose({ do: what })
+      const { error_description, ...rest } = Object.fromEntries(searchParams)
+      expect(rest).toEqual(said)
+      expect(error_description).toBeTruthy()
+      expect(Object.fromEntries(new URLSearchParams(hash.slice(1)))).toEqual({ ...said, error_description, sb: '' })
+    }
+  })
 
-    const mom = randomUUID()
+  it('leads back to this machine only, and offers no other provider', async () => {
+    expect((await fetch(server.url + authorize({ redirect_to: 'https://example.com' }))).status).toBe(400)
+    expect((await fetch(server.url + authorize({ provider: 'github' }))).status).toBe(400)
+    expect(await (await fetch(`${server.url}/auth/v1/settings`)).json()).toMatchObject({ external: { google: true } })
+  })
+
+  it('takes a new user from Google to a home, and signs them in with the password they chose', async () => {
+    const { user: { id } } = await session('tamar@example.com')
+    expect((await openHome(id)).body.message).toBe('NOT_ALLOWED')
+    const password = { password: 'password-123' }
+    expect((await post('/auth/v1/user', password, as(id))).status).toBe(200)
+    // As Supabase answers to the password that is set already.
+    expect(await post('/auth/v1/user', password, as(id))).toMatchObject({ status: 422, body: { code: 'same_password' } })
+    expect((await post('/rpc/create_account', { p_username: 'Tamar', p_name: 'תמר' }, as(id))).body).toEqual({ ok: true })
+    expect((await openHome(id)).status).toBe(200)
+    expect((await account({ action: 'sign_in', username: 'tamar', ...password })).body.access_token).toBe(`dev-${id}`)
+    expect((await account({ action: 'create', username: 'dan', ...password })).status).toBe(400)
+  })
+
+  it('a new password set by a parent signs that user out everywhere, and nobody else', async () => {
+    const noa = { username: 'noa', password: 'password-123' }
+    const id = await user('Noa', { password: noa.password })
+    const mom = await user()
+    const { access_token } = (await account({ action: 'sign_in', ...noa, username: ' noa ' })).body
+    expect(access_token).toBe(`dev-${id}`)
+    expect((await account({ action: 'sign_in', ...noa, password: 'password-124' })).body).toEqual({ error: 'invalid_credentials' })
+
     const { join_code } = (await openHome(mom)).body
     expect((await post('/rpc/join_household', { p_code: join_code, p_name: 'נועה' }, as(id))).body).toEqual({ ok: true })
     await post('/rpc/parent_unlock', { p_pin: '1234' }, as(mom))
@@ -70,22 +127,15 @@ describe('dev server', () => {
     expect((await account(reset, asMom)).body).toEqual({ ok: true })
     expect((await account({ action: 'sign_in', ...noa })).body).toEqual({ error: 'invalid_credentials' })
 
-    // As with Supabase, everyone who was signed in as that user is signed out, and only they.
-    expect(await post('/rpc/get_state', {}, as(id))).toEqual({ status: 401, body: { message: 'NOT_ALLOWED' } })
+    expect(await post('/rpc/get_state', {}, as(id))).toMatchObject({ status: 401, body: { message: 'NOT_ALLOWED' } })
     expect((await account(reset, { authorization: `Bearer ${access_token}` })).body).toEqual({ error: 'NOT_ALLOWED' })
     const again = (await account({ action: 'sign_in', ...noa, password: 'password-456' })).body.access_token
     expect((await post('/rpc/get_state', {}, as(again.replace('dev-', '')))).body.me.name).toBe('נועה')
     expect((await post('/rpc/get_state', {}, as(mom))).status).toBe(200)
   })
 
-  it('signs the opening parent in by username too', async () => {
-    const { userId } = (await post('/auth', { action: 'signUp', email: 'dad@example.com', password: 'password-123' })).body
-    await openHome(userId, 'dad')
-    expect((await account({ action: 'sign_in', username: 'DAD', password: 'password-123' })).body.access_token).toBe(`dev-${userId}`)
-  })
-
   it('runs set-up SQL and resets to empty', async () => {
-    await openHome(randomUUID())
+    await openHome(await user())
     const count = async () => (await post('/test/sql', { sql: 'select count(*)::int n from households' })).body[0].n
     expect(await count()).toBeGreaterThan(0)
     await post('/test/reset', {})

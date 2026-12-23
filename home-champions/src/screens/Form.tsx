@@ -11,9 +11,7 @@ export type Values = Record<string, string>
 export type Errors = Record<string, string>
 
 const FIELD_OF: Record<string, string> = {
-  BAD_CODE: 'code', USERNAME_TAKEN: 'username', BAD_USERNAME: 'username',
-  user_already_exists: 'email', email_exists: 'email',
-  email_address_invalid: 'email', email_address_not_authorized: 'email', weak_password: 'password'
+  BAD_CODE: 'code', USERNAME_TAKEN: 'username', BAD_USERNAME: 'username', weak_password: 'password'
 }
 /** The field that an error is about, if any. */
 export const fieldOf = (code: string): string | undefined => FIELD_OF[code]
@@ -34,7 +32,6 @@ const CHECKS: Record<string, (value: string) => string | false | undefined> = {
   password: passwordError,
   code: value => !filled(value) && 'צריך את קוד ההצטרפות.',
   home: value => !filled(value) && 'איך נקרא לבית?',
-  email: value => !/^\S+@\S+\.\S+$/.test(value.trim()) && 'צריך כתובת אימייל.',
   pin: value => !/^\d{4,6}$/.test(value) && 'הקוד הסודי הוא 4 עד 6 ספרות.'
 }
 
@@ -53,16 +50,13 @@ type FormProps = {
   submit: string
   /** Returns what is wrong, or throws an AppError. */
   onSubmit: (values: Values) => Promise<Errors | void>
-  /** What turned out to be wrong elsewhere, after the form was sent. */
-  found?: Errors
   children: (errors: Errors) => ComponentChildren
 }
 
-export function Form({ submit, onSubmit, found, children }: FormProps) {
+export function Form({ submit, onSubmit, children }: FormProps) {
   const [errors, setErrors] = useState<Errors>({})
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLFormElement>(null)
-  useEffect(() => { if (found) setErrors(found) }, [found])
   useEffect(() => { form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus() }, [errors])
 
   async function send(e: Event) {
@@ -105,14 +99,11 @@ export const CodeField = ({ value, ...rest }: FieldProps) =>
   <Field name="code" label="קוד ההצטרפות" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck={false}
     defaultValue={value} {...rest} />
 
-export const EmailField = ({ value, ...rest }: FieldProps) =>
-  <Field name="email" label="אימייל" type="email" autocomplete="email" dir="ltr" defaultValue={value} {...rest} />
-
-export const PinFields = ({ value, errors }: { value?: string; errors: Errors }) => (
+export const PinFields = ({ errors }: { errors: Errors }) => (
   <>
     <Field name="pin" label="קוד סודי להורים" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
-      hint="4 עד 6 ספרות, לאזור ההורים" defaultValue={value} error={errors.pin} />
+      hint="4 עד 6 ספרות, לאזור ההורים" error={errors.pin} />
     <Field name="again" label="שוב את הקוד הסודי" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
-      defaultValue={value} error={errors.again} />
+      error={errors.again} />
   </>
 )

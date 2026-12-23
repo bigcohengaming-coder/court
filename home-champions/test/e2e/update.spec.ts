@@ -29,26 +29,14 @@ test('a phone that comes back to the app moves to the new version, but not over 
 
     const file = join(outDir, 'sw.js')
     writeFileSync(file, readFileSync(file, 'utf8').replace(/const VERSION = '\w+'/, "const VERSION = 'next'"))
-    await page.getByRole('button', { name: 'יצירת משתמש חדש' }).click()
+    await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
     await comeBack()
     await page.waitForFunction(() => (window as any).updated, undefined, { timeout: 10_000 })
-    await page.getByLabel('השם שלך').fill('נועה')
-    await comeBack()
-    await page.waitForTimeout(300)
-    expect(await sameLoad()).toBe(true)
-    await expect(page.getByLabel('השם שלך')).toHaveValue('נועה')
-
-    // Between the forms too, while what was typed waits for the last step.
-    await page.route('**/functions/v1/account', route =>
-      route.fulfill({ headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, json: { ok: true } }))
     await page.getByLabel('שם משתמש').fill('noa')
-    await page.getByLabel('סיסמה').fill('password-123')
-    await page.getByRole('button', { name: 'להמשיך' }).click()
-    await expect(page.getByRole('button', { name: 'מצטרפים עם קוד' })).toBeVisible()
     await comeBack()
     await page.waitForTimeout(300)
     expect(await sameLoad()).toBe(true)
-    await page.getByRole('button', { name: 'מצטרפים עם קוד' }).click()
+    await expect(page.getByLabel('שם משתמש')).toHaveValue('noa')
 
     // Starting over from the first screen, which holds nothing.
     await page.evaluate(() => { history.replaceState(null, '') })

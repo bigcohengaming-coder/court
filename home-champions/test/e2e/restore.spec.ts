@@ -52,8 +52,6 @@ test('removing keeps the coins, and the child is told how to come back', async (
   const [{ join_code }] = await home.sql('select join_code from public.households')
   await phone.getByRole('button', { name: 'להצטרף שוב' }).click()
   await phone.getByLabel('קוד ההצטרפות').fill(join_code)
-  await expect(phone.getByLabel('השם שלך')).toHaveAccessibleDescription(/השם הקודם/)
-  await phone.getByLabel('השם שלך').fill('נועה')
   await phone.getByRole('button', { name: 'לבקש להצטרף' }).click()
   await expect(phone.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
   await phone.context().close()

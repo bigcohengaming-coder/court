@@ -22,25 +22,17 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     if (!res.ok()) throw new Error(`${path}: ${body.message}`)
     return body
   }
-  const person = (userId: string = randomUUID()): Person => {
+  const person = (userId: string): Person => {
     return { userId, memberId: '', rpc: (name, args = {}) => post(`/rpc/${name}`, args, { 'x-dev-user': userId }) }
   }
   const sql = <T = any>(text: string, params: unknown[] = []): Promise<T[]> => post('/test/sql', { sql: text, params })
-  /** Someone with a username, which joining takes. With a password they can also sign in. */
-  const member = async (username = `user-${randomUUID().slice(0, 13)}`, password?: string) => {
-    if (password) {
-      await post('/functions/v1/account', { action: 'create', username, password })
-      return person((await sql('select user_id from public.accounts where username = $1', [username]))[0].user_id)
-    }
-    const who = person()
-    await sql('insert into auth.users (id) values ($1)', [who.userId])
-    await sql('insert into public.accounts (user_id, username) values ($1, $2)', [who.userId, username])
-    return who
-  }
+  /** Someone with an account, which joining and opening take. With a password they can also sign in. */
+  const member = async (username = `user-${randomUUID().slice(0, 13)}`, password?: string) =>
+    person((await post('/test/user', { username, password })).userId)
 
   await post('/test/reset', {})
-  const owner = person()
-  const { join_code } = await owner.rpc('create_household', { p_name: 'משפחת כהן', p_owner_name: 'אמא', p_pin: '1234', p_username: 'mom' })
+  const owner = await member('mom')
+  const { join_code } = await owner.rpc('create_household', { p_name: 'משפחת כהן', p_owner_name: 'אמא', p_pin: '1234' })
   await owner.rpc('parent_unlock', { p_pin: '1234' })
   owner.memberId = (await owner.rpc('get_state')).me.id
 
@@ -90,13 +82,26 @@ export async function phoneOf(browser: Browser, who: Person) {
 
 export const PASSWORD = 'password-123'
 
-/** Fills in the new user's form, from wherever it is offered, and goes on to the choice. */
-export async function newUser(page: Page, { name = 'נועה', username = 'noa', password = PASSWORD } = {}) {
+/** To the pretended Google (test/dev-server.ts) and back, as that person. */
+export async function withGoogle(page: Page, email = 'noa@example.com', name = 'נועה כהן') {
+  await page.getByRole('button', { name: 'להמשיך עם Google' }).click()
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Name').fill(name)
+  await page.getByRole('button', { name: 'Continue' }).click()
+}
+
+/** Makes a new user, from the first screen, and goes on to the choice. */
+export async function newUser(page: Page, { name = 'נועה', username = 'noa', password = PASSWORD, email = 'noa@example.com' } = {}) {
   await page.getByRole('button', { name: 'יצירת משתמש חדש' }).click()
+  await withGoogle(page, email)
+  await fillUser(page, { name, username, password })
+}
+
+export async function fillUser(page: Page, { name = 'נועה', username = 'noa', password = PASSWORD } = {}) {
   await page.getByLabel('השם שלך').fill(name)
   await page.getByLabel('שם משתמש').fill(username)
   await page.getByLabel('סיסמה').fill(password)
-  await page.getByRole('button', { name: 'להמשיך' }).click()
+  await page.getByRole('button', { name: 'ליצור משתמש' }).click()
 }
 
 /** Signs out from the board, which every member has. */
@@ -106,7 +111,7 @@ export async function leave(page: Page) {
 }
 
 export async function enter(page: Page, login: string, password = PASSWORD) {
-  await page.getByLabel('שם משתמש או אימייל').fill(login)
+  await page.getByLabel('שם משתמש').fill(login)
   await page.getByLabel('סיסמה').fill(password)
   await page.getByRole('button', { name: 'כניסה', exact: true }).click()
 }

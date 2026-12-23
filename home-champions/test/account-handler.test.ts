@@ -9,7 +9,7 @@ const HERE = expect.stringMatching(/^[0-9a-f]{64}$/)
 
 /** A project where noa has the password `right-password`. `breaks` names the calls that fail, and how.
  * Each call takes 50 ms by the test's clock, which `slept` is added to. */
-function setup({ allowed = true, mayCreate = true, busy = '', claimed = true, breaks = {} as Record<string, Error> } = {}) {
+function setup({ allowed = true, busy = '', breaks = {} as Record<string, Error> } = {}) {
   const calls: [string, ...unknown[]][] = []
   let clock = 5000
   const note = (name: string, ...args: unknown[]) => {
@@ -22,15 +22,11 @@ function setup({ allowed = true, mayCreate = true, busy = '', claimed = true, br
       note(name, args)
       if (args.p_username === '!') throw new Error('BAD_USERNAME')
       if (name === 'username_free') return args.p_username !== 'noa'
-      if (name === 'begin_create') return mayCreate
       if (name === 'begin_check' || name === 'begin_sign_in_from') return name !== busy
-      if (name === 'claim_username') return claimed
       if (name === 'begin_sign_in') return { allowed, userId: allowed && args.p_username === 'noa' ? 'noa-id' : null }
       return null
     },
     async rpcAs(token, name, args) { note(name, token, args); return 'noa-id' },
-    async createUser(email, password) { note('createUser', email, password); return 'new-id' },
-    async deleteUser(id) { note('deleteUser', id) },
     async emailOf(id) { note('emailOf', id); return id === 'noa-id' ? 'secret@home.example' : null },
     async signIn(email, password) {
       note('signIn', email, password)
@@ -66,71 +62,25 @@ test('check says whether a username can be had', async () => {
   expect(await ask(t, { action: 'check', username: '!' })).toEqual(said('BAD_USERNAME'))
 })
 
-test('an address that has checked too many usernames is told nothing more, through create either', async () => {
-  for (const body of [{ action: 'check', username: 'noa' }, { action: 'create', username: 'noa', password: 'right-password' }]) {
-    const t = setup({ busy: 'begin_check' })
-    expect(await ask(t, body)).toEqual(said('over_request_rate_limit'))
-    expect(t.names()).toEqual(['begin_check'])
-  }
+test('an address that has checked too many usernames is told nothing more', async () => {
+  const t = setup({ busy: 'begin_check' })
+  expect(await ask(t, { action: 'check', username: 'noa' })).toEqual(said('over_request_rate_limit'))
+  expect(t.names()).toEqual(['begin_check'])
 })
 
-// ------------------------------------------------------------------------- create
-
-const create = { action: 'create', username: 'Dan', password: 'right-password' }
-
-test('create makes a user at a random address that cannot exist, and claims the username for them', async () => {
+test('nobody makes a user here, but with Google', async () => {
   const t = setup()
-  expect(await ask(t, create)).toEqual(OK)
-  await ask(t, create)
-  const made = t.calls.filter(c => c[0] === 'createUser')
-  for (const [, email, password] of made) {
-    expect(email).toMatch(/^[0-9a-f-]{36}@user\.invalid$/)
-    expect(password).toBe('right-password')
-  }
-  expect(made[0][1]).not.toBe(made[1][1])
-  expect(t.calls).toContainEqual(['claim_username', { p_user_id: 'new-id', p_username: 'Dan' }])
-  expect(t.names()).not.toContain('deleteUser')
+  expect(await ask(t, { action: 'create', username: 'dan', password: 'right-password' })).toEqual({ status: 400, body: { error: 'BAD_INPUT' } })
+  expect(t.calls).toEqual([])
 })
 
-test('create refuses before it makes anyone', async () => {
-  for (const [body, options, error] of [
-    [{ ...create, username: '!' }, {}, 'BAD_USERNAME'],
-    [{ ...create, username: 'noa' }, {}, 'USERNAME_TAKEN'],
-    [{ ...create, password: 'seven77' }, {}, 'weak_password'],
-    [create, { mayCreate: false }, 'over_request_rate_limit']
-  ] as const) {
-    const t = setup(options)
-    expect(await ask(t, body)).toEqual(said(error))
-    expect(t.names()).not.toContain('createUser')
-  }
-})
+// ------------------------------------------------------------------------- addresses
 
-test('a password that Supabase finds weak is said to be, and nothing is claimed', async () => {
-  const t = setup({ breaks: { createUser: refusal('weak_password') } })
-  expect(await ask(t, create)).toEqual(said('weak_password'))
-  expect(t.names()).not.toContain('claim_username')
-})
-
-test('a user whose username was claimed by another meanwhile is deleted', async () => {
-  const t = setup({ claimed: false })
-  expect(await ask(t, create)).toEqual(said('USERNAME_TAKEN'))
-  expect(t.calls.at(-1)).toEqual(['deleteUser', 'new-id'])
-})
-
-test('so is one for whom claiming failed, and a failed deletion changes no answer', async () => {
-  const broken = setup({ breaks: { claim_username: new Error('down') } })
-  expect(await ask(broken, create)).toEqual({ status: 500, body: { error: 'UNKNOWN' } })
-  expect(broken.calls.at(-1)).toEqual(['deleteUser', 'new-id'])
-  const stuck = setup({ claimed: false, breaks: { deleteUser: new Error('down') } })
-  expect(await ask(stuck, create)).toEqual(said('USERNAME_TAKEN'))
-  expect(stuck.deps.log).toHaveBeenCalledWith(expect.stringContaining('new-id'))
-})
-
-test('users are counted by a hash of the address they come from', async () => {
+test('calls are counted by a hash of the address they come from', async () => {
   const hashFrom = async (headers: Record<string, string>) => {
     const t = setup()
-    await ask(t, create, headers)
-    return (t.calls.find(c => c[0] === 'begin_create')![1] as any).p_address_hash as string
+    await ask(t, { action: 'check', username: 'dan' }, headers)
+    return (t.calls.find(c => c[0] === 'begin_check')![1] as any).p_address_hash as string
   }
   const here = await hashFrom({})
   expect(here).toMatch(/^[0-9a-f]{64}$/)
@@ -279,9 +229,9 @@ test('reset_password sets nothing for whoever may not, nor a weak password', asy
 
 test('what makes no sense is refused', async () => {
   for (const body of ['', 'not json', 'null', '[]', {}, { action: 'toString' }, { action: 'check' }, { action: 'check', username: 5 },
-    { action: 'create', username: 'dan' }, { action: 'reset_password', password: 'right-password' },
+    { action: 'reset_password', password: 'right-password' },
     // More than bcrypt, and so Supabase, takes. A Hebrew letter is two bytes.
-    { ...create, password: 'a'.repeat(73) }, { ...create, password: 'א'.repeat(37) }]) {
+    { ...reset, password: 'a'.repeat(73) }, { ...reset, password: 'א'.repeat(37) }]) {
     const t = setup()
     expect(await ask(t, body, asParent), JSON.stringify(body)).toEqual({ status: 400, body: { error: 'BAD_INPUT' } })
     expect(t.calls).toEqual([])
@@ -303,7 +253,7 @@ test('browsers may call from the app\'s address, and only POST does anything', a
 })
 
 test('a failure tells the caller nothing, and the log no password, email or token', async () => {
-  for (const [name, body] of [['signIn', { ...signIn, username: 'noa' }], ['createUser', create], ['setPassword', reset]] as const) {
+  for (const [name, body] of [['signIn', { ...signIn, username: 'noa' }], ['setPassword', reset]] as const) {
     const t = setup({ breaks: { [name]: new Error('database is down') } })
     expect(await ask(t, body, asParent)).toEqual({ status: 500, body: { error: 'UNKNOWN' } })
     const lines = vi.mocked(t.deps.log).mock.calls.flat().join()

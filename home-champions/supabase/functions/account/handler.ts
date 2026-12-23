@@ -9,9 +9,6 @@ export type Deps = {
   rpc(name: string, args: Record<string, unknown>): Promise<any>
   /** A database function, as the user whose token this is. */
   rpcAs(token: string, name: string, args: Record<string, unknown>): Promise<any>
-  /** Makes a confirmed user, and answers with the id. */
-  createUser(email: string, password: string): Promise<string>
-  deleteUser(id: string): Promise<unknown>
   /** Null when there is no such user. */
   emailOf(id: string): Promise<string | null>
   signIn(email: string, password: string): Promise<Tokens>
@@ -95,30 +92,13 @@ async function limit(name: string, { headers, deps: { rpc }, salt }: Call) {
   if (!await rpc(name, { p_address_hash: await hash(`${salt} ${addressOf(headers)}`) })) throw refuse('over_request_rate_limit')
 }
 
-/** Random, so that it says nothing about the username. The database knows the domain too (010). */
+/** Nobody's: the domain cannot exist. */
 const madeUpAddress = () => `${crypto.randomUUID()}@user.invalid`
 
 async function check(call: Call) {
   const { body: { username }, deps: { rpc } } = call
   await limit('begin_check', call)
   if (!await rpc('username_free', { p_username: username })) throw refuse('USERNAME_TAKEN')
-  return OK
-}
-
-async function create(call: Call) {
-  const { body: { username, password }, deps: { rpc, createUser, deleteUser, log } } = call
-  checkPassword(password)
-  await check(call)
-  await limit('begin_create', call)
-  const id = await createUser(madeUpAddress(), password)
-  let claimed = false
-  try {
-    claimed = await rpc('claim_username', { p_user_id: id, p_username: username })
-  } finally {
-    // Nobody could sign in to it. If it was claimed after all, that goes with it.
-    if (!claimed) await deleteUser(id).catch(e => log(`create: user ${id} was left behind: ${e.message}`))
-  }
-  if (!claimed) throw refuse('USERNAME_TAKEN')
   return OK
 }
 
@@ -169,7 +149,6 @@ async function resetPassword({ body: { memberId, password }, headers, deps }: Ca
 /** What each action does, and the texts it needs. */
 const ACTIONS = new Map<unknown, { run(call: Call): Promise<object>; needs: (keyof Body)[] }>([
   ['check', { run: check, needs: ['username'] }],
-  ['create', { run: create, needs: ['username', 'password'] }],
   ['sign_in', { run: signIn, needs: ['username', 'password'] }],
   ['reset_password', { run: resetPassword, needs: ['memberId', 'password'] }]
 ])

@@ -27,6 +27,19 @@ const STUBS = `
   create schema extensions; create extension pgcrypto schema extensions;
   create schema auth;
   create table auth.users (id uuid primary key);
+  -- As Supabase has it: a row for each way in that a user has proved to be theirs.
+  create table auth.identities (
+    provider_id text not null,
+    user_id uuid not null references auth.users on delete cascade,
+    identity_data jsonb not null,
+    provider text not null,
+    last_sign_in_at timestamptz,
+    created_at timestamptz,
+    updated_at timestamptz,
+    email text generated always as (lower(identity_data ->> 'email')) stored,
+    id uuid primary key default gen_random_uuid(),
+    unique (provider_id, provider)
+  );
   create function auth.jwt() returns jsonb language sql stable as
     $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
   create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;

@@ -35,12 +35,16 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
   const grant = searchParams.get('grant_type')
   requests.push({ path: grant ? `${pathname} ${grant}` : pathname, token: req.headers.authorization ?? '' })
   if (pathname === '/functions/v1/account' || pathname === '/auth/v1/user') {
-    const action = pathname === '/auth/v1/user' ? 'user' : JSON.parse(body).action
-    const reply = () => json(res, action === 'user' ? session('user-a', 'a3').user
-      : action === 'sign_in' ? { access_token: token('user-a', 'a3'), refresh_token: 'refresh-a3' } : { ok: true })
-    return action === holding ? void held.push(reply) : reply()
+    const { action, username } = pathname === '/auth/v1/user' ? { action: 'user', username: '' } : JSON.parse(body)
+    const b = username === 'user-b' || req.headers.authorization === `Bearer ${token('user-b', 'b')}`
+    const reply = () => json(res, action === 'user' ? session(b ? 'user-b' : 'user-a', 'a3').user
+      : action === 'sign_in' ? { access_token: b ? token('user-b', 'b') : token('user-a', 'a3'), refresh_token: b ? 'refresh-b' : 'refresh-a3' }
+      : { ok: true })
+    if (action !== holding) return reply()
+    // Only the first, not that of whoever comes next.
+    holding = ''
+    return void held.push(reply)
   }
-  if (grant === 'password') return json(res, session('user-b', 'b'))
   const good = () => {
     if (pathname === '/auth/v1/logout') return res.writeHead(204).end()
     json(res, grant ? session('user-a', 'a2') : { me: null })
@@ -113,7 +117,7 @@ for (const [what, expires] of [['an expired', -60], ['a good', 3600]] as const) 
     const { api, seen } = await start(now() + expires)
     await wait(50)
     await soon(api.signOut())
-    await api.signIn('b@home.example', 'password-123')
+    await api.signIn('user-b', 'password-123')
     expect(api.storedUserId()).toBe('user-b')
     // The server is back, and all that waited for it is answered.
     trouble = null
@@ -147,7 +151,7 @@ for (const stage of ['reset_password', 'sign_in', 'user']) {
     const done = store.act('reset_password', own)
     await vi.waitFor(() => expect(held).toHaveLength(1))
     await api.signOut()
-    if (next === 'user-b') await api.signIn('b@home.example', 'password-123')
+    if (next === 'user-b') await api.signIn('user-b', 'password-123')
     held.forEach(reply => reply())
     await done
     await wait(200)
@@ -174,7 +178,7 @@ test('a call that still waits for the session is given up with it, and never sen
   await wait(50)
   await soon(api.signOut())
   await expect(Promise.race([call, wait(1000)])).rejects.toBe('OFFLINE')
-  await api.signIn('b@home.example', 'password-123')
+  await api.signIn('user-b', 'password-123')
   trouble = null
   held.forEach(good => good())
   await wait(300)

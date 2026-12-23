@@ -1,6 +1,6 @@
-// Makes users with a username, signs them in and sets new passwords. Called by people who are not
-// signed in yet, so verify_jwt is off (supabase/config.toml): the handler asks for a token where
-// one is needed, and the database checks it.
+// Signs people in with a username, and sets new passwords. Users are made with Google, not here.
+// Called by people who are not signed in yet, so verify_jwt is off (supabase/config.toml): the
+// handler asks for a token where one is needed, and the database checks it.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { publishableKey, serve, serviceKey } from './handler.ts'
 
@@ -29,9 +29,6 @@ Deno.serve(request => {
       if (answer.status === 401) throw new Error('NOT_ALLOWED')
       return dataOf(answer)
     },
-    createUser: async (email, password) =>
-      dataOf(await service.auth.admin.createUser({ email, password, email_confirm: true })).user!.id,
-    deleteUser: async id => dataOf(await service.auth.admin.deleteUser(id)),
     async emailOf(id) {
       const answer = await service.auth.admin.getUserById(id)
       const { error } = answer

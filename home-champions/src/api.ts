@@ -1,6 +1,7 @@
 // The only module that talks to a server: Supabase, or test/dev-server.ts while developing.
 import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
-import { AppError, codeOf, isPaused, toAppError } from './errors'
+import { AppError, isPaused, toAppError } from './errors'
+import { checkGoogle, googleAccount, noteTrip, readArrival, type Arrival, type GoogleAccount, type GoogleReturn } from './google'
 
 export type Api = {
   rpc<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>
@@ -8,18 +9,23 @@ export type Api = {
   userId(): Promise<string | null>
   /** The signed-in user as this phone remembers it: at once, offline too, without checking. */
   storedUserId(): string | null
-  /** The email of the signed-in account; null when signed out, or for a user who has only a username. */
-  account(): Promise<string | null>
+  /** Whoever is signed in with Google, with an account or before it: at once, offline too. Null for
+   * anyone else. */
+  account(): Promise<GoogleAccount | null>
+  /** Leaves the page for Google's. Throws OFFLINE, SERVER_DOWN or GOOGLE_OFF, still here, if there
+   * is no way there. */
+  signInWithGoogle(): Promise<void>
+  /** How the trip to Google ended that this page was opened by. Told once: null after that, and if
+   * there was none, or if somebody signed in or out meanwhile, who then stays as they are. */
+  googleReturn(): Promise<GoogleReturn | null>
   /** Throws USERNAME_TAKEN or BAD_USERNAME if it cannot be had. */
   checkUsername(username: string): Promise<void>
-  /** Makes a user with no email, and signs in. Safe to repeat after a lost answer. */
-  createUser(username: string, password: string): Promise<void>
-  /** 'confirm': the account is made, and signs in only after its emailed link is clicked. */
-  signUp(email: string, password: string): Promise<'in' | 'confirm'>
-  /** Sends the confirmation email again. */
-  resend(email: string): Promise<void>
-  /** With a username, or with an email, which only the parent who opened a home has. */
-  signIn(login: string, password: string): Promise<void>
+  /** Makes the account of whoever is signed in with Google. Safe to repeat after a lost answer.
+   * Throws BAD_STATE if they have one already, with another username. */
+  createAccount(username: string, name: string, password: string): Promise<void>
+  /** The username that was last signed in on this phone. */
+  lastUsername(): string | null
+  signIn(username: string, password: string): Promise<void>
   /** For a parent with the area open: a new password for a member of the home. */
   resetPassword(memberId: string, password: string): Promise<void>
   /** On this phone only, and at once, whatever the connection. */
@@ -48,8 +54,34 @@ const authError = (e: { message: string; status?: number; code?: string }) => {
   return known.code === 'UNKNOWN' && e.code ? new AppError(e.code) : known
 }
 
-// The address of a user with only a username is made up, by the account function.
-const ownEmail = (email?: string) => (email && !email.endsWith('@user.invalid') ? email : null)
+// Read before anything is rendered, and before email-link.ts looks at the address.
+const arrival = typeof location === 'undefined' ? null : readArrival()
+
+/** Gives up on what cannot be aborted. */
+const patience = () => new Promise<never>((_, reject) => { setTimeout(() => reject(new AppError('OFFLINE')), TIMEOUT) })
+
+const LAST = 'hc.username'
+/** Notes the username whenever the server says it, however the person signed in. */
+const remembering = (api: Omit<Api, 'lastUsername'>): Api => ({
+  ...api,
+  async rpc<T>(name: string, args?: Record<string, unknown>) {
+    const value = await api.rpc<T>(name, args)
+    const username = name === 'get_state' && (value as { username?: string | null } | null)?.username
+    if (username) try { localStorage.setItem(LAST, username) } catch { /* then it is typed again */ }
+    return value
+  },
+  lastUsername: () => { try { return localStorage.getItem(LAST) } catch { return null } }
+})
+
+/** The outcome, for the first who asks. */
+const once = <T>(outcome: Promise<T>) => {
+  let told = false
+  return async () => {
+    if (told) return null
+    told = true
+    return outcome
+  }
+}
 
 type Tokens = { access_token: string; refresh_token: string }
 
@@ -80,29 +112,13 @@ function usernames(base: string, { headers, token, entrance }: {
     if (status !== 200 || !answer || answer.error) throw toAppError(answer?.error ?? '', status)
     return answer
   }
-  const signIn = async (username: string, password: string) => {
-    const enter = entrance()
-    await enter(await call<Tokens>({ action: 'sign_in', username, password }))
-  }
 
   return {
-    signIn,
-    async checkUsername(username: string) { await call({ action: 'check', username }) },
-    async createUser(username: string, password: string) {
-      let taken = false
-      try {
-        await call({ action: 'create', username, password })
-      } catch (e) {
-        // Perhaps by an earlier try, whose answer was lost: then the password fits.
-        if (codeOf(e) !== 'USERNAME_TAKEN') throw e
-        taken = true
-      }
-      try {
-        await signIn(username, password)
-      } catch (e) {
-        throw taken && codeOf(e) === 'invalid_credentials' ? new AppError('USERNAME_TAKEN') : e
-      }
+    async signIn(username: string, password: string) {
+      const enter = entrance()
+      await enter(await call<Tokens>({ action: 'sign_in', username, password }))
     },
+    async checkUsername(username: string) { await call({ action: 'check', username }) },
     async resetPassword(memberId: string, password: string) {
       const mine = await token()
       if (!mine) throw new AppError('NOT_ALLOWED')
@@ -115,13 +131,21 @@ function usernames(base: string, { headers, token, entrance }: {
  * the client has only a copy of its own, and can neither read nor touch who signs in next. */
 function sessionStore() {
   let own: Map<string, string> | null = null
+  let admits = (_user: string): boolean => true
   const phone = () => { try { return localStorage } catch { return null } }
   // With no storage to be had the session lasts until the app is closed.
   if (!phone()) own = new Map()
   return {
     getItem: (k: string) => own ? own.get(k) ?? null : localStorage.getItem(k),
-    setItem(k: string, v: string) { own ? own.set(k, v) : localStorage.setItem(k, v) },
+    setItem(k: string, v: string) {
+      // Asked at the last moment, so that nobody can sign in in between.
+      if (!own && k === SESSION && !admits(JSON.parse(v).user?.id)) own = new Map()
+      own ? own.set(k, v) : localStorage.setItem(k, v)
+    },
     removeItem(k: string) { own ? own.delete(k) : localStorage.removeItem(k) },
+    /** Which users' sessions may be put on the phone. Another's stays with the client. */
+    admit(which: (user: string) => boolean) { admits = which },
+    detached: () => own !== null,
     /** Takes the session off the phone. */
     detach() {
       if (own) return
@@ -132,15 +156,14 @@ function sessionStore() {
   }
 }
 
-function supabaseApi(): Api {
+function supabaseApi(): Omit<Api, 'lastUsername'> {
   const listeners = new Set<(userId: string | null) => void>()
-  // The only links into the app are the confirmation emails, whose tokens are not to be used
-  // (email-link.ts), so the client leaves the address alone.
+  // The client leaves the address alone: src/google.ts knows which links were asked for here.
   function connect() {
     const storage = sessionStore()
     const supabase = createClient(url!, key!, {
       global: { fetch: patientFetch },
-      auth: { storage, storageKey: SESSION, flowType: 'implicit', detectSessionInUrl: false }
+      auth: { storage, storageKey: SESSION, flowType: 'pkce', detectSessionInUrl: false }
     })
     // Not the event's session: that is also null when an expired one cannot be renewed offline.
     // Deferred: calling Supabase from inside this callback deadlocks it.
@@ -149,7 +172,8 @@ function supabaseApi(): Api {
     // Rejects once the session is signed out, for the calls that still wait for it.
     const ended = new Promise<never>((_, reject) => { end = () => reject(new AppError('OFFLINE')) })
     ended.catch(() => {})
-    return { supabase, storage, ended, end }
+    // `arriving`: whoever comes from Google may be about to be signed in.
+    return { supabase, storage, ended, end, arriving: Promise.resolve() as Promise<unknown> }
   }
   /** One for each session: signing out replaces it. */
   let current: ReturnType<typeof connect> | undefined
@@ -166,11 +190,15 @@ function supabaseApi(): Api {
     onPaused.forEach(f => f())
     return new Response(null, { status: 503 })
   }
-  const storedUserId = (): string | null => {
-    try { return JSON.parse(localStorage.getItem(SESSION) ?? 'null')?.user?.id ?? null } catch { return null }
+  const storedUser = () => {
+    try { return JSON.parse(localStorage.getItem(SESSION) ?? 'null')?.user ?? null } catch { return null }
   }
+  const storedUserId = (): string | null => storedUser()?.id ?? null
 
-  const userId = async (supabase = client()) => {
+  const userId = async (at = connection()) => {
+    await at.arriving
+    if (at !== current) throw new AppError('OFFLINE')
+    const { supabase } = at
     // It tries again for half a minute before giving up. A paused server is worth saying at once.
     let paused!: () => void
     const refused = new Promise<never>((_, reject) => { paused = () => reject(new AppError('SERVER_DOWN')) })
@@ -188,11 +216,54 @@ function supabaseApi(): Api {
     if (error) throw authError(error)
   }
 
-  const { signIn, ...byUsername } = usernames(url!, {
+  /** Parts with a session: its client ends it on the server, whenever it can. */
+  function leave(at: ReturnType<typeof connect>) {
+    at.storage.detach()
+    if (at === current) current = undefined
+    at.end()
+    tell()
+    void at.supabase.auth.signOut({ scope: 'local' }).catch(() => {}).then(() => at.supabase.auth.dispose())
+  }
+
+  async function rpcAt<T>(at: ReturnType<typeof connect>, name: string, args: Record<string, unknown> = {}) {
+    const answer = async () => {
+      // Without this, a call made while the session cannot be renewed goes out as nobody's.
+      await userId(at)
+      return at.supabase.rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
+    }
+    const { data, error, status } = await Promise.race([answer(), at.ended])
+    if (error) throw toAppError(error.message, status)
+    return data as T
+  }
+
+  /** Signs in whoever comes from Google, unless somebody else has signed in or out since they went. */
+  function land({ trip, ...came }: Arrival): Promise<GoogleReturn | null> {
+    const unchanged = () => storedUserId() === trip.user
+    if (!unchanged()) return Promise.resolve(null)
+    if (came.code === null) return Promise.resolve(came.outcome)
+    const at = connection()
+    at.storage.admit(user => unchanged() || storedUserId() === user)
+    const landing = at.supabase.auth.exchangeCodeForSession(came.code, { flowId: trip.flow })
+      .then(({ error }) => error ? 'failed' as const : 'ok' as const, () => 'failed' as const)
+      .then(outcome => {
+        at.storage.admit(() => true)
+        if (!at.storage.detached()) return outcome
+        // Too late for this phone, so the session that was just begun ends with its client.
+        leave(at)
+        return null
+      })
+    const outcome = Promise.race([landing, patience().catch(() => 'failed' as const)])
+    at.arriving = outcome
+    return outcome
+  }
+  const googleReturn = once(arrival ? land(arrival) : Promise.resolve(null))
+
+  const byUsername = usernames(url!, {
     headers: { apikey: key! },
     async token() {
-      const supabase = client()
-      await userId(supabase)
+      await connection().arriving
+      const { supabase } = connection()
+      await userId()
       return (await supabase.auth.getSession()).data.session?.access_token ?? null
     },
     entrance() {
@@ -206,47 +277,45 @@ function supabaseApi(): Api {
 
   return {
     ...byUsername,
-    async rpc<T>(name: string, args: Record<string, unknown> = {}) {
-      // Kept throughout, so that what was asked by one user is never sent as the next.
-      const { supabase, ended } = connection()
-      const answer = async () => {
-        // Without this, a call made while the session cannot be renewed goes out as nobody's.
-        await userId(supabase)
-        return supabase.rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
-      }
-      const { data, error, status } = await Promise.race([answer(), ended])
-      if (error) throw toAppError(error.message, status)
-      return data as T
+    // One connection throughout, so that what was asked by one user is never sent as the next.
+    rpc: (name, args) => rpcAt(connection(), name, args),
+    async userId() {
+      await connection().arriving
+      return userId()
     },
-    userId: () => userId(),
     storedUserId,
     async account() {
-      return ownEmail((await client().auth.getSession()).data.session?.user.email)
+      await connection().arriving
+      return googleAccount(storedUser())
     },
-    async signUp(email, password) {
-      const options = { emailRedirectTo: location.origin }
-      const { data, error } = await client().auth.signUp({ email, password, options })
-      done({ error })
-      if (data.session) return 'in'
-      // With confirmation on, a taken address is not an error: it is a user with no identities.
-      if (data.user?.identities?.length === 0) throw new AppError('user_already_exists')
-      return 'confirm'
+    googleReturn,
+    async signInWithGoogle() {
+      await checkGoogle(url!, { apikey: key! }, TIMEOUT)
+      const user = storedUserId()
+      const { data, error } = await client().auth.signInWithOAuth({
+        provider: 'google',
+        // Asks which account each time: a phone may be shared, and Google remembers the last one.
+        options: { redirectTo: location.origin, queryParams: { prompt: 'select_account' }, skipBrowserRedirect: true }
+      })
+      if (error) throw authError(error)
+      noteTrip(data.flowId!, user)
+      location.assign(data.url)
     },
-    resend: async email =>
-      done(await client().auth.resend({ type: 'signup', email, options: { emailRedirectTo: location.origin } })),
-    signIn: async (login, password) => login.includes('@')
-      ? done(await client().auth.signInWithPassword({ email: login.trim(), password }))
-      : signIn(login, password),
+    async createAccount(username, name, password) {
+      const at = connection()
+      const make = async () => {
+        if (!await userId(at)) throw new AppError('NOT_ALLOWED')
+        // The password first, so that no account is ever without one.
+        const { error } = await Promise.race([at.supabase.auth.updateUser({ password }), patience()])
+        // It was set by an earlier try, whose answer was lost.
+        if (error && error.code !== 'same_password') throw authError(error)
+        await rpcAt(at, 'create_account', { p_username: username, p_name: name })
+      }
+      await Promise.race([make(), at.ended])
+    },
     // supabase-js would first renew an expired session, for as long as that takes. So it is taken off
-    // the phone here, and the old client ends it on the server with its own copy, whenever it can.
-    async signOut() {
-      const { supabase, storage, end } = connection()
-      storage.detach()
-      current = undefined
-      end()
-      tell()
-      void supabase.auth.signOut({ scope: 'local' }).catch(() => {}).then(() => supabase.auth.dispose())
-    },
+    // the phone here, and the old client ends it with its own copy.
+    async signOut() { leave(connection()) },
     onAuthChange(cb) {
       listeners.add(cb)
       client()
@@ -262,14 +331,15 @@ function supabaseApi(): Api {
   }
 }
 
-function devApi(base: string): Api {
+function devApi(base: string): Omit<Api, 'lastUsername'> {
   const STORE = 'hc.devUser'
   const listeners = new Set<(userId: string | null) => void>()
   // The dev server names a session by the user's id, and what follows it after a new password.
-  const user = (): { id: string; session?: string; email?: string } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
-  const become = (session: string, email: string) => {
+  const user = (): { id: string; session?: string; user?: object } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
+  const become = (token: string, user: object) => {
+    const session = token.replace('dev-', '')
     const [id] = session.split('.')
-    localStorage.setItem(STORE, JSON.stringify({ id, session, email }))
+    localStorage.setItem(STORE, JSON.stringify({ id, session, user }))
     listeners.forEach(cb => cb(id))
   }
   const sessionNow = () => { const u = user(); return u && (u.session ?? u.id) }
@@ -294,14 +364,33 @@ function devApi(base: string): Api {
     return json as T
   }
 
-  const auth = async (action: 'signUp' | 'signIn' | 'resend', email: string, password?: string) => {
-    const { userId } = await post<{ userId?: string }>('/auth', { action, email, password, redirectTo: location.origin })
-    if (userId) become(userId, email)
-    return userId ? 'in' as const : 'confirm' as const
+  // As supabase-js does it (PKCE): the code from Google works only with the secret that stayed here.
+  const SECRET = 'hc.dev-verifier.'
+  const random = () => crypto.randomUUID() + crypto.randomUUID()
+  async function land({ trip, ...came }: Arrival): Promise<GoogleReturn | null> {
+    const unchanged = () => (user()?.id ?? null) === trip.user
+    if (!unchanged()) return null
+    if (came.code === null) return came.outcome
+    try {
+      const code_verifier = localStorage.getItem(SECRET + trip.flow)
+      localStorage.removeItem(SECRET + trip.flow)
+      const got = await post<{ access_token: string; user: object }>(
+        '/auth/v1/token?grant_type=pkce', { auth_code: came.code, code_verifier })
+      if (!unchanged()) return null
+      become(got.access_token, got.user)
+      return 'ok'
+    } catch {
+      return 'failed'
+    }
+  }
+  const landing = arrival ? land(arrival) : Promise.resolve(null)
+  const asUser = () => {
+    const session = sessionNow()
+    return session ? { 'x-dev-user': session } : undefined
   }
 
-  // The dev server's tokens: `dev-` and the session, and the address.
-  const { signIn, ...byUsername } = usernames(base, {
+  // The dev server's tokens: `dev-` and the session, and the user.
+  const byUsername = usernames(base, {
     headers: {},
     async token() {
       const session = sessionNow()
@@ -311,28 +400,48 @@ function devApi(base: string): Api {
       const before = sessionNow()
       return async tokens => {
         if (sessionNow() !== before) throw new AppError('OFFLINE')
-        become(tokens.access_token.replace('dev-', ''), tokens.refresh_token)
+        become(tokens.access_token, JSON.parse(tokens.refresh_token))
       }
     }
   })
 
+  async function rpc<T>(name: string, args: Record<string, unknown> = {}) {
+    const session = sessionNow()
+    return post<T>(`/rpc/${name}`, args, asUser(), () => {
+      // As when Supabase will not renew a session that has ended.
+      if (session === sessionNow()) leave()
+    })
+  }
+
   return {
     ...byUsername,
-    async rpc<T>(name: string, args: Record<string, unknown> = {}) {
-      const session = sessionNow()
-      return post<T>(`/rpc/${name}`, args, session ? { 'x-dev-user': session } : {}, () => {
-        // As when Supabase will not renew a session that has ended.
-        if (session === sessionNow()) leave()
-      })
+    rpc,
+    async userId() {
+      await landing
+      return user()?.id ?? null
     },
-    userId: async () => user()?.id ?? null,
     storedUserId: () => user()?.id ?? null,
-    account: async () => ownEmail(user()?.email),
-    signUp: (email, password) => auth('signUp', email, password),
-    async resend(email) { await auth('resend', email) },
-    async signIn(login, password) {
-      if (login.includes('@')) await auth('signIn', login.trim(), password)
-      else await signIn(login, password)
+    async account() {
+      await landing
+      return googleAccount(user()?.user)
+    },
+    googleReturn: once(landing),
+    async signInWithGoogle() {
+      await checkGoogle(base, {}, TIMEOUT)
+      const flow = crypto.randomUUID(), secret = random()
+      localStorage.setItem(SECRET + flow, secret)
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))
+      const code_challenge = btoa(String.fromCharCode(...hash)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+      noteTrip(flow, user()?.id ?? null)
+      location.assign(`${base}/auth/v1/authorize?${new URLSearchParams({
+        provider: 'google', redirect_to: location.origin, code_challenge, code_challenge_method: 's256', prompt: 'select_account' })}`)
+    },
+    async createAccount(username, name, password) {
+      const session = sessionNow()
+      if (!session) throw new AppError('NOT_ALLOWED')
+      await post('/auth/v1/user', { password }, asUser()).catch(e => { if (e.code !== 'same_password') throw e })
+      if (session !== sessionNow()) throw new AppError('OFFLINE')
+      await rpc('create_account', { p_username: username, p_name: name })
     },
     async signOut() { leave() },
     onAuthChange(cb) {
@@ -348,4 +457,4 @@ function devApi(base: string): Api {
   }
 }
 
-export const api: Api = devUrl ? devApi(devUrl) : supabaseApi()
+export const api: Api = remembering(devUrl ? devApi(devUrl) : supabaseApi())
