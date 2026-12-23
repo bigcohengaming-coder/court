@@ -184,6 +184,12 @@ describe('a change of user', () => {
     expect(store.get().state).toEqual({ me: null })
   })
 
+  it('but not the username of whoever left', () => {
+    const { store } = setup({ me: null, username: 'noa' })
+    store.userChanged(null)
+    expect(store.get().state).toEqual({ me: null })
+  })
+
   it('loads for someone who signs in, without clearing the screen first', async () => {
     const { store, loads } = setup(null, { user: null })
     const first = store.refresh()

@@ -243,7 +243,7 @@ test('someone who was removed and came back, with the app open throughout, is to
   const refreshNow = () => page.evaluate(() => dispatchEvent(new Event('focus')))
   await home.owner.rpc('remove_member', { p_member_id: noa.memberId })
   await refreshNow()
-  await expect(page.getByRole('button', { name: 'יש לי קוד כניסה' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'להצטרף שוב' })).toBeVisible()
   expect(await saved(home)).toEqual([])
   await noa.rpc('redeem_login_code', { p_code: await home.owner.rpc('create_login_code', { p_member_id: noa.memberId }) })
   await refreshNow()

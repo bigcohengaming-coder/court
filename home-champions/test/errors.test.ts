@@ -38,6 +38,10 @@ describe('sign-in failures', () => {
     })
 })
 
+it('a registered email is sent to the button that the first screen has', () => {
+  for (const code of ['user_already_exists', 'email_exists']) expect(messageFor(code)).toContain('״כבר יש לי משתמש״')
+})
+
 describe('mail limits', () => {
   it('says to wait about an hour, and which address the built-in mailer can reach', () => {
     expect(messageFor('over_email_send_rate_limit')).toMatch(/מיילים.*שעה/)

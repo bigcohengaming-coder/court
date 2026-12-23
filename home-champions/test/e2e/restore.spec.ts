@@ -7,7 +7,6 @@ type Home = Awaited<ReturnType<typeof makeHome>>
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
 const dialog = (page: Page) => page.getByRole('dialog')
-const codeButton = (page: Page) => page.getByRole('button', { name: 'יש לי קוד כניסה' })
 
 async function parents(page: Page, who: Person) {
   await signIn(page.context(), who)
@@ -28,13 +27,7 @@ async function askAgain(home: Home, who: Person, p_name: string) {
   await who.rpc('join_household', { p_code: join_code, p_name })
 }
 
-async function enter(phone: Page, code: string) {
-  await phone.getByLabel('קוד כניסה').fill(code)
-  await phone.getByRole('button', { name: 'להיכנס' }).click()
-  await expect(phone.getByRole('heading', { name: /שלום/ })).toBeVisible()
-}
-
-test('a removed child comes back with a code, with the same coins', async ({ page, request, browser }) => {
+test('removing keeps the coins, and the child is told how to come back', async ({ page, request, browser }) => {
   const home = await makeHome(request)
   const [noa] = home.kids
   await home.give(45, noa)
@@ -49,21 +42,14 @@ test('a removed child comes back with a code, with the same coins', async ({ pag
 
   const phone = await phoneOf(browser, noa)
   await phone.goto('/')
-  await expect(phone.getByText('המטבעות וההיסטוריה שמורים')).toBeVisible()
-  await codeButton(phone).click()
-
-  const removed = region(page, 'בני הבית')
-  await removed.getByText('הוסרו מהבית').click()
-  await removed.getByRole('button', { name: 'קוד כניסה: נועה' }).click()
-  const code = (await dialog(page).getByTestId('join-code').textContent())!
-  await dialog(page).getByRole('button', { name: 'סגירה' }).click()
-  // Still out, until the code is used.
-  await expect(card(page, 'נועה')).toHaveCount(0)
-
-  await enter(phone, code)
-  await expect(phone.getByText('45 🪙').first()).toBeVisible()
-  await expect(card(page, 'נועה')).toBeVisible()
-  await expect(page.getByText('הוסרו מהבית')).toHaveCount(0)
+  await expect(phone.getByText('המטבעות וההיסטוריה שמורים')).toContainText('קוד ההצטרפות')
+  const [{ join_code }] = await home.sql('select join_code from public.households')
+  await phone.getByRole('button', { name: 'להצטרף שוב' }).click()
+  await phone.getByLabel('קוד ההצטרפות').fill(join_code)
+  await expect(phone.getByLabel('השם שלך')).toHaveAccessibleDescription(/השם הקודם/)
+  await phone.getByLabel('השם שלך').fill('נועה')
+  await phone.getByRole('button', { name: 'לבקש להצטרף' }).click()
+  await expect(phone.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
   await phone.context().close()
 })
 
@@ -90,16 +76,17 @@ test('a removed child who asks again, and is approved, has the same coins', asyn
   await phone.context().close()
 })
 
-test('the warning is for names already in the home, and sends the opening parent elsewhere', async ({ page, request }) => {
+test('the warning is for names already in the home, and sends that phone to sign in', async ({ page, request }) => {
   const home = await makeHome(request)
   for (const name of ['איתי', 'אמא', 'תמר']) await askAgain(home, await home.member(), name)
   await parents(page, home.owner)
   const ask = (name: string) => card(page, `בקשת הצטרפות: ${name}`)
-  await expect(ask('איתי').getByRole('button', { name: 'קוד כניסה לאיתי' })).toBeVisible()
-  // The same name may still be another person.
-  await expect(ask('איתי').getByRole('button', { name: 'ילד', exact: true })).toBeVisible()
-  await expect(ask('אמא').getByRole('note')).toContainText('כניסה להורה שפתח את הבית')
-  await expect(ask('אמא').getByRole('button', { name: /קוד כניסה/ })).toHaveCount(0)
+  for (const name of ['איתי', 'אמא']) {
+    await expect(ask(name).getByRole('note')).toContainText('״כבר יש לי משתמש״')
+    await expect(ask(name).getByText('קוד כניסה')).toHaveCount(0)
+    // The same name may still be another person.
+    await expect(ask(name).getByRole('button', { name: 'ילד', exact: true })).toBeVisible()
+  }
   await expect(ask('תמר')).toBeVisible()
   await expect(ask('תמר').getByRole('note')).toHaveCount(0)
 })

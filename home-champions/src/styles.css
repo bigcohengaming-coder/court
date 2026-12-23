@@ -146,6 +146,7 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 .intro img { width: 112px; height: 112px; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .links { display: flex; flex-direction: column; align-items: center; margin-block-start: 24px; }
+.links .hint { text-align: center; }
 .link {
   min-height: 44px;
   padding: 8px;

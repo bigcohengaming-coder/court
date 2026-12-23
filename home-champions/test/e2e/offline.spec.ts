@@ -48,7 +48,7 @@ test('the built app is installable and reopens offline', async ({ page, context 
       for (const state of ['hangs', 'fails'] as const) {
         broken = state
         await page.goto(url + '?' + state, { timeout: 15_000 })
-        await expect(page.getByRole('button', { name: 'מצטרפים לבית' })).toBeVisible()
+        await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
       }
     } finally {
       bad.closeAllConnections()
@@ -57,7 +57,7 @@ test('the built app is installable and reopens offline', async ({ page, context 
 
     await context.setOffline(true)
     await page.goto(url + '?tab=board')
-    await expect(page.getByRole('button', { name: 'מצטרפים לבית' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(234, 245, 240)')
     expect(await page.evaluate(() => document.fonts.ready.then(() => document.fonts.check('17px "Rubik Variable"', 'א')))).toBe(true)
   } finally {

@@ -13,7 +13,9 @@ import { waitingCount } from './parents/Approvals'
 import { Parents } from './screens/Parents'
 import { Prizes } from './screens/Prizes'
 import { EmailLanding } from './screens/Email'
-import { mustInstallFirst, newHome, NewHome, Welcome } from './screens/Welcome'
+import { mustInstallFirst } from './screens/Install'
+import { newHome, NewHome } from './screens/NewHome'
+import { Welcome } from './screens/Welcome'
 import { useAppState } from './state'
 import { isActive, type ActiveState, type OutsideState } from './types'
 import { Button, CurrentToast, EmptyState, Toast } from './ui'
@@ -116,9 +118,9 @@ function Home() {
 function Root() {
   const [link, setLink] = useState(emailLink)
   if (!link) return <Home />
-  // To the owner's sign-in, or the home, if this browser is signed in to it already.
+  // To signing in, or the home, if this browser is signed in to it already.
   const here = () => {
-    history.replaceState({ view: 'owner' }, '')
+    history.replaceState({ view: 'signin' }, '')
     setLink(null)
   }
   return (

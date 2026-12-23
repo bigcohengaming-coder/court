@@ -70,7 +70,7 @@ export function createStore({ call, load, user, cache }: Deps) {
     cache.clear()
     answered = ++asked
     // "No home" is nobody's secret, and clearing it would throw away a form that is being filled in.
-    set({ state: snapshot.state?.me === null ? snapshot.state : null, stale: false, error: null })
+    set({ state: snapshot.state?.me === null ? { me: null } : null, stale: false, error: null })
   }
 
   /** For every auth event: one that leaves the same user signed in changes nothing. */

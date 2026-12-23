@@ -1,6 +1,6 @@
 // The server did it, but its answer never arrived, and the person taps again.
 import { expect, test, type Page } from '@playwright/test'
-import { makeHome, signIn, type Person } from './home.ts'
+import { dropAccountAnswer, enter, makeHome, newUser, signIn, type Person } from './home.ts'
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
@@ -123,34 +123,87 @@ const installed = (page: Page) => page.addInitScript(() => {
   Object.defineProperty(navigator, 'standalone', { get: () => true })
 })
 
-test('asking to join again goes on to the waiting screen', async ({ page, request }) => {
-  const home = await makeHome(request)
+async function toJoin(page: Page, home: Awaited<ReturnType<typeof makeHome>>) {
   const [{ join_code }] = await home.sql('select join_code from public.households')
   await installed(page)
   await page.goto(`/?join=${join_code}`)
-  await page.getByLabel('השם שלך').fill('תמר')
+  await newUser(page, { name: 'תמר', username: 'tamar' })
+  await page.getByRole('button', { name: 'מצטרפים עם קוד' }).click()
+  return page.getByRole('button', { name: 'לבקש להצטרף' })
+}
+
+/** One user and one request, however many times it was sent. */
+async function expectOnce(page: Page, home: Awaited<ReturnType<typeof makeHome>>) {
+  await expect(page.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
+  expect(await home.sql(`select 1 from public.members where status = 'pending'`)).toHaveLength(1)
+  expect(await home.sql(`select 1 from public.accounts where username = 'tamar'`)).toHaveLength(1)
+}
+
+test('asking to join again goes on to the waiting screen', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const ask = await toJoin(page, home)
   await dropAnswer(page, 'join_household')
-  const ask = page.getByRole('button', { name: 'לבקש להצטרף' })
   await ask.click()
   await expect(page.getByRole('alert')).toBeVisible()
   if (await ask.isVisible()) await ask.click()
-  await expect(page.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
-  expect(await home.sql(`select 1 from public.members where status = 'pending'`)).toHaveLength(1)
+  await expectOnce(page, home)
 })
 
-test('a login code sent again lets in', async ({ page, request }) => {
+for (const action of ['create', 'sign_in']) {
+  test(`a new user whose ${action} answer was lost goes on by asking again`, async ({ page, request }) => {
+    const home = await makeHome(request)
+    const ask = await toJoin(page, home)
+    await dropAccountAnswer(page, action)
+    await ask.click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await ask.click()
+    await expectOnce(page, home)
+  })
+}
+
+test('the same new user typed over again, after a lost answer, is not taken', async ({ page, request }) => {
   const home = await makeHome(request)
-  const code = await home.owner.rpc('create_login_code', { p_member_id: home.kids[0].memberId })
+  const ask = await toJoin(page, home)
+  await dropAccountAnswer(page, 'create')
+  await ask.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  for (const _ of [1, 2]) await page.getByRole('button', { name: 'חזרה' }).click()
+  await page.getByRole('button', { name: 'להמשיך' }).click()
+  await page.getByRole('button', { name: 'מצטרפים עם קוד' }).click()
+  await ask.click()
+  await expectOnce(page, home)
+})
+
+test('a home opened with the answer lost is not opened twice', async ({ page, request }) => {
+  await makeHome(request)
   await installed(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /^יש לי קוד כניסה/ }).click()
-  await page.getByLabel('קוד כניסה').fill(code)
-  await dropAnswer(page, 'redeem_login_code')
-  const enter = page.getByRole('button', { name: 'להיכנס' })
-  await enter.click()
+  await newUser(page, { name: 'אבא', username: 'dad' })
+  await page.getByRole('button', { name: 'פותחים בית חדש' }).click()
+  await page.getByLabel('שם הבית').fill('משפחת לוי')
+  await page.getByLabel('אימייל').fill('dad@example.com')
+  await page.getByLabel('קוד סודי להורים', { exact: true }).fill('1234')
+  await page.getByLabel('שוב את הקוד הסודי').fill('1234')
+  await dropAnswer(page, 'create_household')
+  const submit = page.getByRole('button', { name: 'לפתוח את הבית' })
+  await submit.click()
   await expect(page.getByRole('alert')).toBeVisible()
-  if (await enter.isVisible()) await enter.click()
-  await expect(page.getByRole('heading', { name: /שלום/ })).toBeVisible()
+  await submit.click()
+  await expect(page.getByTestId('join-code')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'משפחת לוי' })).toBeVisible()
+})
+
+test('signing in again after a lost answer lets in', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await toJoin(page, home).then(ask => ask.click())
+  await expectOnce(page, home)
+  await page.getByRole('button', { name: 'התנתקות' }).click()
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await dropAccountAnswer(page, 'sign_in')
+  await enter(page, 'Tamar')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await enter(page, 'Tamar')
+  await expectOnce(page, home)
 })
 
 test('a paused server is named, to the family and at the door', async ({ page, request }) => {

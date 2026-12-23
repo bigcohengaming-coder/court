@@ -8,7 +8,7 @@ export class AppError extends Error {
   }
 }
 
-const ALREADY_REGISTERED = 'כבר יש חשבון עם האימייל הזה. אפשר לחזור ולבחור ״כניסה להורה שפתח את הבית״.'
+const ALREADY_REGISTERED = 'כבר יש חשבון עם האימייל הזה. נכנסים אליו מהמסך הראשון, דרך ״כבר יש לי משתמש״.'
 const RATE_LIMITED = 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.'
 
 const MESSAGES = new Map(Object.entries({

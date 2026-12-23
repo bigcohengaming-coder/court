@@ -1,6 +1,6 @@
 // Builds a home through the dev server, so that a test can start on any of its phones.
 import { randomUUID } from 'node:crypto'
-import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test'
+import type { APIRequestContext, Browser, BrowserContext, Page } from '@playwright/test'
 
 const api = () => process.env.HC_API_URL!
 const GIRLS = ['נועה', 'מיה', 'אביגיל-שושנה בת-ציון']
@@ -79,4 +79,34 @@ export async function phoneOf(browser: Browser, who: Person) {
   const context = await browser.newContext()
   await signIn(context, who)
   return context.newPage()
+}
+
+// ------------------------------------------------------------------------- the opening screens
+
+export const PASSWORD = 'password-123'
+
+/** Fills in the new user's form, from wherever it is offered, and goes on to the choice. */
+export async function newUser(page: Page, { name = 'נועה', username = 'noa', password = PASSWORD } = {}) {
+  await page.getByRole('button', { name: 'יצירת משתמש חדש' }).click()
+  await page.getByLabel('השם שלך').fill(name)
+  await page.getByLabel('שם משתמש').fill(username)
+  await page.getByLabel('סיסמה').fill(password)
+  await page.getByRole('button', { name: 'להמשיך' }).click()
+}
+
+export async function enter(page: Page, login: string, password = PASSWORD) {
+  await page.getByLabel('שם משתמש או אימייל').fill(login)
+  await page.getByLabel('סיסמה').fill(password)
+  await page.getByRole('button', { name: 'כניסה', exact: true }).click()
+}
+
+/** The next such call to the account function reaches the server, and its answer is dropped. */
+export async function dropAccountAnswer(page: Page, action: string) {
+  let dropped = false
+  await page.route('**/functions/v1/account', async route => {
+    if (dropped || route.request().postDataJSON().action !== action) return route.fallback()
+    dropped = true
+    await route.fetch()
+    await route.abort('internetdisconnected')
+  })
 }

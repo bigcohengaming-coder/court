@@ -2,9 +2,9 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
-import type { Act, ActiveState, Member, Purchase, Task } from '../types'
+import type { Act, ActiveState, Purchase, Task } from '../types'
 import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Name, Section } from '../ui'
-import { MEMBER_KINDS, namesakes, useLoginCode } from './Members'
+import { MEMBER_KINDS, namesakes } from './Members'
 
 /** Join requests reach the owner only, so for another parent that list is empty. */
 export function waitingFor({ members, tasks, purchases }: ActiveState) {
@@ -35,17 +35,12 @@ function Item({ label, icon, title, children }: {
   )
 }
 
-/** Approving a second request from someone who is, or was, in the home would leave their coins behind. */
-function SameName({ others, onCode }: { others: Member[]; onCode: (m: Member) => void }) {
-  if (!others.length) return null
+/** Approving another user of someone who is, or was, in the home would leave their coins behind. */
+function SameName() {
   return (
     <div class="note" role="note">
-      <p><strong>השם הזה כבר מוכר בבית.</strong> אם זה אותו אדם, לא מאשרים כאן: אישור פותח משתמש חדש, בלי המטבעות וההיסטוריה.</p>
-      {others.map(m => m.isOwner
-        ? <p key={m.id}>במקום זה דוחים את הבקשה, ובטלפון ההוא בוחרים ״כניסה להורה שפתח את הבית״.</p>
-        : <Button key={m.id} onClick={() => onCode(m)}>
-            קוד כניסה ל<bdi>{m.name}</bdi>{others.length > 1 && (m.status === 'removed' ? ' (לא בבית)' : ' (בבית)')}
-          </Button>)}
+      <p><strong>השם הזה כבר מוכר בבית.</strong> אם זה אותו אדם, לא מאשרים כאן: אישור מתחיל מאפס, בלי המטבעות וההיסטוריה.</p>
+      <p>במקום זה דוחים את הבקשה. בטלפון ההוא לוחצים על ״התנתקות״, ואז נכנסים דרך ״כבר יש לי משתמש״ עם שם המשתמש הקודם.</p>
     </div>
   )
 }
@@ -80,7 +75,6 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
     joins.map(m => namesakes(members, m).map(x => [x.id, x.status])),
     proposals.map(p => p.id), approved.length > 0, fresh?.id, locked
   ]), act, { replaces: true })
-  const login = useLoginCode(members, guard.act, locked)
 
   useEffect(() => {
     if (!justApproved) return
@@ -107,7 +101,7 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
       {joins.map(m => {
         const others = namesakes(members, m)
         return <Item key={m.id} label={`בקשת הצטרפות: ${m.name}`} icon="👋" title={<><bdi>{m.name}</bdi> רוצה להצטרף</>}>
-          <SameName others={others} onCode={x => { void login.issue(x) }} />
+          {others.length > 0 && <SameName />}
           <p class="quiet">{others.length ? 'זה מישהו אחר? איך לצרף?' : 'איך לצרף?'}</p>
           <div class="switch">
             {MEMBER_KINDS.map(k => (
@@ -230,7 +224,6 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
         {close && <p>ההצבעה על <bdi>{close.name}</bdi> תיסגר. לא ירדו מטבעות מהקופה, והילדים יוכלו להציע שוב.</p>}
       </ConfirmDialog>
 
-      {login.dialog}
 
       <ConfirmDialog open={undo !== undefined && !locked} title="לבטל את האישור?" confirm="לבטל את האישור" variant="danger"
         onClose={unlessLocked(() => setUndoing(null))}

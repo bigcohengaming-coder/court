@@ -1,10 +1,10 @@
 // A project with "Confirm email" on: the opening parent's way from the form to the home, and
 // the page that the emailed link opens.
 import { expect, test, type Page } from '@playwright/test'
+import { enter, newUser, PASSWORD } from './home.ts'
 
 const api = () => process.env.HC_API_URL!
 const EMAIL = 'mom@example.com'
-const PASSWORD = 'password-123'
 const NOT_YET = 'האימייל עוד לא אושר'
 
 type Mail = { email: string; redirectTo: string }
@@ -21,9 +21,7 @@ const clickTheLink = (page: Page, email = EMAIL) => page.request.post(`${api()}/
 
 async function fillHome(page: Page, email = EMAIL) {
   await page.getByLabel('שם הבית').fill('משפחת כהן')
-  await page.getByLabel('השם שלך').fill('אמא')
   await page.getByLabel('אימייל').fill(email)
-  await page.getByLabel('סיסמה', { exact: true }).fill(PASSWORD)
   await page.getByLabel('קוד סודי להורים', { exact: true }).fill('1234')
   await page.getByLabel('שוב את הקוד הסודי').fill('1234')
 }
@@ -34,6 +32,7 @@ const resend = (page: Page) => page.getByRole('button', { name: /לשלוח שו
 
 async function upToCheck(page: Page, email = EMAIL) {
   await page.goto('/')
+  await newUser(page, { name: 'אמא', username: 'mom' })
   await page.getByRole('button', { name: 'פותחים בית חדש' }).click()
   await fillHome(page, email)
   await submit(page)
@@ -59,6 +58,50 @@ test('the home is opened after the link is clicked, from what was already typed'
   expect(stored).not.toContain(PASSWORD)
 })
 
+test('a username that was taken while the email waited is chosen again, with the rest kept', async ({ page, request }) => {
+  await upToCheck(page)
+  await request.post(`${api()}/functions/v1/account`, { data: { action: 'create', username: 'mom', password: 'someone-else' } })
+  await clickTheLink(page)
+  await proceed(page).click()
+  const username = page.getByLabel('שם משתמש')
+  await expect(username).toHaveAccessibleDescription(/כבר תפוס/)
+  await expect(username).toBeFocused()
+  await expect(checkStep(page)).toHaveCount(0)
+  await expect(page.getByLabel('שם הבית')).toHaveValue('משפחת כהן')
+  await expect(page.getByLabel('קוד סודי להורים', { exact: true })).toHaveValue('1234')
+  await expect(page.getByLabel('שוב את הקוד הסודי')).toHaveValue('1234')
+  await username.fill('ima')
+  await submit(page)
+  await expect(page.getByTestId('join-code')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'משפחת כהן' })).toBeVisible()
+  expect(await outbox(page)).toHaveLength(1)
+})
+
+test('a lost answer to signing up, with the link clicked meanwhile, goes on', async ({ page }) => {
+  await page.route('**/auth', async route => {
+    await route.fetch()
+    await route.abort('internetdisconnected')
+  }, { times: 1 })
+  await upToCheck(page)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await clickTheLink(page)
+  await submit(page)
+  await expect(page.getByTestId('join-code')).toBeVisible()
+})
+
+test('a lost answer to opening the home shows its join code all the same', async ({ page }) => {
+  await upToCheck(page)
+  await clickTheLink(page)
+  await page.route('**/rpc/create_household', async route => {
+    await route.fetch()
+    await route.abort('internetdisconnected')
+  }, { times: 1 })
+  await proceed(page).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await proceed(page).click()
+  await expect(page.getByTestId('join-code')).toBeVisible()
+})
+
 test('the mail can be sent again, after a wait', async ({ page }) => {
   await page.clock.install()
   await upToCheck(page)
@@ -76,7 +119,7 @@ test('a mistyped address can be corrected, with the rest still filled in', async
   await upToCheck(page, 'mon@example.com')
   await page.getByRole('button', { name: 'לתקן את הכתובת' }).click()
   await expect(page.getByLabel('שם הבית')).toHaveValue('משפחת כהן')
-  await expect(page.getByLabel('סיסמה', { exact: true })).toHaveValue(PASSWORD)
+  await expect(page.getByLabel('קוד סודי להורים', { exact: true })).toHaveValue('1234')
   // Unchanged, no second mail: the built-in mailer sends only a few an hour.
   await submit(page)
   await expect(checkStep(page)).toBeVisible()
@@ -89,7 +132,7 @@ test('a mistyped address can be corrected, with the rest still filled in', async
 })
 
 test('an address that is already registered says so', async ({ page, request }) => {
-  await request.post(`${api()}/auth`, { data: { action: 'signUp', email: EMAIL, password: PASSWORD } })
+  await request.post(`${api()}/auth`, { data: { action: 'signUp', email: EMAIL, password: 'another-password' } })
   await clickTheLink(page)
   await upToCheck(page)
   await expect(page.getByLabel('אימייל')).toHaveAccessibleDescription(/כבר יש חשבון/)
@@ -105,16 +148,14 @@ for (const [code, words] of [['over_email_send_rate_limit', /יותר מדי מ�
   })
 }
 
-test('after the app was closed, the owner sign-in leads to opening the home', async ({ page: before, context }) => {
+test('after the app was closed, signing in leads to opening the home', async ({ page: before, context }) => {
   await upToCheck(before)
   await expect(checkStep(before)).toBeVisible()
   await before.close()
   const page = await context.newPage()
   await page.goto('/')
-  await page.getByRole('button', { name: 'כניסה להורה שפתח את הבית' }).click()
-  await page.getByLabel('אימייל').fill(EMAIL)
-  await page.getByLabel('סיסמה').fill(PASSWORD)
-  await page.getByRole('button', { name: 'כניסה', exact: true }).click()
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await enter(page, EMAIL)
   await expect(checkStep(page)).toBeVisible()
   // No mail was just sent from here, so there is no wait.
   await expect(resend(page)).toBeEnabled()
@@ -130,6 +171,7 @@ test('after the app was closed, the owner sign-in leads to opening the home', as
   await expect(page.getByText(EMAIL)).toBeVisible()
   await page.getByLabel('שם הבית').fill('משפחת כהן')
   await page.getByLabel('השם שלך').fill('אמא')
+  await page.getByLabel('שם משתמש').fill('mom')
   await page.getByLabel('קוד סודי להורים', { exact: true }).fill('1234')
   await page.getByLabel('שוב את הקוד הסודי').fill('1234')
   await submit(page)
@@ -153,7 +195,7 @@ test('the emailed link opens a page that says so, with the tokens gone from the 
   if (project.name === 'iphone') await expect(here(page)).toHaveCount(0)
   else {
     await here(page).click()
-    await expect(page.getByRole('heading', { name: 'כניסה להורה שפתח את הבית' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'כניסה', exact: true })).toBeVisible()
   }
   await context.close()
 })

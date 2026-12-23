@@ -29,7 +29,7 @@ test('a phone that comes back to the app moves to the new version, but not over 
 
     const file = join(outDir, 'sw.js')
     writeFileSync(file, readFileSync(file, 'utf8').replace(/const VERSION = '\w+'/, "const VERSION = 'next'"))
-    await page.getByRole('button', { name: 'מצטרפים לבית' }).click()
+    await page.getByRole('button', { name: 'יצירת משתמש חדש' }).click()
     await comeBack()
     await page.waitForFunction(() => (window as any).updated, undefined, { timeout: 10_000 })
     await page.getByLabel('השם שלך').fill('נועה')
@@ -41,7 +41,7 @@ test('a phone that comes back to the app moves to the new version, but not over 
     await page.getByRole('button', { name: 'חזרה' }).click()
     await comeBack()
     await expect.poll(() => sameLoad().catch(() => true)).toBe(false)
-    await expect(page.getByRole('button', { name: 'מצטרפים לבית' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
   } finally {
     const http = server.httpServer as Server
     http.closeAllConnections()

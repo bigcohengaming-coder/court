@@ -46,7 +46,7 @@ export function CheckEmail({ email, justSent, onContinue, onBack }: Props) {
       const code = codeOf(e)
       // A second try under the same address keeps the first password.
       setError(code === 'invalid_credentials'
-        ? 'הסיסמה לא מתאימה לחשבון. אפשר לחזור, ולבחור ״כניסה להורה שפתח את הבית״ עם הסיסמה שהוקלדה בפעם הראשונה.'
+        ? 'לאימייל הזה כבר נבחרה סיסמה אחרת. חוזרים למסך הראשון, בוחרים ״כבר יש לי משתמש״ ונכנסים עם האימייל והסיסמה שהוקלדה בפעם הראשונה.'
         : messageFor(code))
     }
     setBusy(false)
@@ -85,7 +85,7 @@ export function CheckEmail({ email, justSent, onContinue, onBack }: Props) {
 const RESULT = {
   confirmed: {
     icon: '✅', title: 'האימייל אושר, אפשר לחזור לאפליקציה',
-    text: 'שם לוחצים על ״אישרתי, להמשיך״, או נכנסים דרך ״כניסה להורה שפתח את הבית״.'
+    text: 'שם לוחצים על ״אישרתי, להמשיך״, או נכנסים עם האימייל והסיסמה דרך ״כבר יש לי משתמש״.'
   },
   expired: {
     icon: '⌛', title: 'הקישור כבר לא בתוקף',
