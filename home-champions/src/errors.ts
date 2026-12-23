@@ -24,8 +24,10 @@ const MESSAGES = new Map(Object.entries({
   TOO_MANY: 'יותר מדי ניסיונות. נסו שוב בעוד שעה.',
   BAD_PIN: 'הקוד הסודי לא נכון.',
   BLOCKED: 'יותר מדי ניסיונות. נסו שוב בעוד 5 דקות.',
+  USERNAME_TAKEN: 'שם המשתמש הזה כבר תפוס. בחרו שם אחר.',
+  BAD_USERNAME: 'שם משתמש הוא 2 עד 20 תווים: אותיות בעברית או באנגלית, ספרות, נקודה, מקף או קו תחתון.',
   // Sign-in failures, under Supabase's own codes.
-  invalid_credentials: 'האימייל או הסיסמה לא נכונים.',
+  invalid_credentials: 'שם המשתמש, האימייל או הסיסמה לא נכונים.',
   user_already_exists: ALREADY_REGISTERED,
   email_exists: ALREADY_REGISTERED,
   email_address_invalid: 'כתובת האימייל לא תקינה.',

@@ -36,7 +36,7 @@ test('a removed child comes back with the same coins, history, role and gender',
 
   const p_code = await code(owner, noa)
   // Until it is redeemed they stay out.
-  expect(await state(noa)).toEqual({ me: { status: 'removed' } })
+  expect((await state(noa)).me).toEqual({ status: 'removed' })
   expect((await member(noa.memberId)).status).toBe('removed')
 
   const phone = db.asUser()
@@ -80,7 +80,7 @@ test('a removed parent comes back as a parent, locked out until the PIN', async 
 test('only the owner sees who was removed, and those who never got in are not among them', async () => {
   const { owner, parent2, kids: [noa, itay], join_code } = await makeHome(db, ['נועה', 'איתי'], true)
   await remove(owner, noa)
-  const asker = db.asUser()
+  const asker = await db.member()
   await asker.rpc('join_household', { p_code: join_code, p_name: 'זר' })
   const [{ id }] = await db.sql(`select id from public.members where user_id = $1`, [asker.id])
   await owner.rpc('remove_member', { p_member_id: id })
@@ -97,13 +97,14 @@ test('a phone with a request waiting can redeem, which closes the request', asyn
   const { owner, kids: [noa], join_code } = await makeHome(db, ['נועה', 'איתי'])
   await give(noa, 'personal', 45)
   await remove(owner, noa)
-  await noa.rpc('join_household', { p_code: join_code, p_name: 'נועה' })
+  const phone = await db.member()
+  await phone.rpc('join_household', { p_code: join_code, p_name: 'נועה' })
   const [{ id: request }] = await db.sql(`select id from public.members where status = 'pending'`)
-  expect(await redeem(noa, 'AAAAAAAA')).toEqual({ ok: false, reason: 'BAD_CODE' })
-  expect(await state(noa)).toEqual({ me: { status: 'pending' } })
+  expect(await redeem(phone, 'AAAAAAAA')).toEqual({ ok: false, reason: 'BAD_CODE' })
+  expect((await state(phone)).me).toEqual({ status: 'pending' })
 
-  expect(await redeem(noa, await code(owner, noa))).toEqual({ ok: true })
-  expect((await state(noa)).me.id).toBe(noa.memberId)
+  expect(await redeem(phone, await code(owner, noa))).toEqual({ ok: true })
+  expect((await state(phone)).me.id).toBe(noa.memberId)
   expect((await state(owner)).members.filter((m: any) => m.name === 'נועה')).toMatchObject([{ id: noa.memberId, status: 'active' }])
   await expect(owner.rpc('decide_member', { p_member_id: request, p_approve: true, p_role: 'child', p_gender: 'female' }))
     .rejects.toThrow('BAD_STATE')
@@ -113,7 +114,7 @@ test('a phone with a request waiting can redeem, which closes the request', asyn
 test('a request in one home and a code for another', async () => {
   const a = await makeHome(db, [])
   const b = await makeHome(db, ['נועה'])
-  const phone = db.asUser()
+  const phone = await db.member()
   await phone.rpc('join_household', { p_code: a.join_code, p_name: 'נועה' })
   await db.sql('delete from realtime.sent')
   expect(await redeem(phone, await code(b.owner, b.kids[0]))).toEqual({ ok: true })
@@ -131,12 +132,13 @@ test('someone who is in a home cannot redeem a code', async () => {
 test('an approval racing the code leaves one member on the phone', async () => {
   const { owner, kids: [noa], join_code } = await makeHome(db, ['נועה', 'איתי'])
   await remove(owner, noa)
-  await noa.rpc('join_household', { p_code: join_code, p_name: 'נועה' })
+  const phone = await db.member()
+  await phone.rpc('join_household', { p_code: join_code, p_name: 'נועה' })
   const [{ id }] = await db.sql(`select id from public.members where status = 'pending'`)
   const p_code = await code(owner, noa)
   await Promise.allSettled([
-    owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child', p_gender: 'female' }), redeem(noa, p_code)])
-  expect(await db.sql(`select 1 from public.members where user_id = $1 and status in ('pending', 'active')`, [noa.id])).toHaveLength(1)
+    owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child', p_gender: 'female' }), redeem(phone, p_code)])
+  expect(await db.sql(`select 1 from public.members where user_id = $1 and status in ('pending', 'active')`, [phone.id])).toHaveLength(1)
 })
 
 test('an open family vote waits for a child who came back', async () => {

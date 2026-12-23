@@ -67,7 +67,7 @@ test('a removed child comes back with a code, with the same coins', async ({ pag
   await phone.context().close()
 })
 
-test('a request from someone who was removed is answered with a code, not a new member', async ({ page, request, browser }) => {
+test('a removed child who asks again, and is approved, has the same coins', async ({ page, request, browser }) => {
   const home = await makeHome(request)
   const [noa] = home.kids
   await home.give(45, noa)
@@ -76,37 +76,23 @@ test('a request from someone who was removed is answered with a code, not a new 
   const phone = await phoneOf(browser, noa)
   await phone.goto('/')
   await expect(phone.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
-  await codeButton(phone).click()
-  await expect(phone.getByRole('heading', { name: 'כניסה עם קוד' })).toBeFocused()
-  // And back, if it was a mistake.
-  await phone.getByRole('button', { name: 'חזרה' }).click()
-  await expect(phone.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
-  await codeButton(phone).click()
 
   await parents(page, home.owner)
   const ask = page.getByRole('article', { name: /^בקשת הצטרפות/ })
-  await expect(ask.getByRole('note')).toContainText('בלי המטבעות וההיסטוריה')
+  // Not a second נועה beside one who was removed.
+  await expect(ask).toBeVisible()
+  await expect(ask.getByRole('note')).toHaveCount(0)
+  await expect(page.getByText('הוסרו מהבית')).toHaveCount(0)
   await page.waitForTimeout(700)
-  await ask.getByRole('button', { name: 'קוד כניסה לנועה' }).click()
-  await enter(phone, (await dialog(page).getByTestId('join-code').textContent())!)
+  await ask.getByRole('button', { name: 'ילדה', exact: true }).click()
+  await expect(phone.getByRole('heading', { name: /שלום/ })).toBeVisible({ timeout: 15_000 })
   await expect(phone.getByText('45 🪙').first()).toBeVisible()
-  await expect(ask).toHaveCount(0)
-  expect(await home.sql(`select 1 from public.members where name like '%נועה%' and status = 'active'`)).toHaveLength(1)
   await phone.context().close()
 })
 
 test('the warning is for names already in the home, and sends the opening parent elsewhere', async ({ page, request }) => {
   const home = await makeHome(request)
-  const stranger = (): Person => {
-    const userId = crypto.randomUUID()
-    return { userId, memberId: '', anon: true, async rpc(name, args = {}) {
-      const res = await request.post(`${process.env.HC_API_URL}/rpc/${name}`, {
-        data: args, headers: { 'x-dev-user': userId, 'x-dev-anon': 'true' } })
-      expect(res.ok()).toBe(true)
-      return res.json()
-    } }
-  }
-  for (const name of ['איתי', 'אמא', 'תמר']) await askAgain(home, stranger(), name)
+  for (const name of ['איתי', 'אמא', 'תמר']) await askAgain(home, await home.member(), name)
   await parents(page, home.owner)
   const ask = (name: string) => card(page, `בקשת הצטרפות: ${name}`)
   await expect(ask('איתי').getByRole('button', { name: 'קוד כניסה לאיתי' })).toBeVisible()

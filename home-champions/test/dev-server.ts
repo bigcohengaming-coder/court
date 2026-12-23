@@ -4,15 +4,16 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { serve, type Deps } from '../supabase/functions/account/handler.ts'
 import { startCluster } from './cluster.ts'
 import { freshDb } from './db.ts'
 
 const LOCAL_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/
 
-async function readJson(req: IncomingMessage) {
+async function readText(req: IncomingMessage) {
   const chunks: Buffer[] = []
   for await (const c of req) chunks.push(c as Buffer)
-  return JSON.parse(Buffer.concat(chunks).toString() || '{}')
+  return Buffer.concat(chunks).toString()
 }
 
 const send = (res: ServerResponse, status: number, body: unknown) => {
@@ -28,6 +29,36 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
   // Off until /test/confirmation, which makes sign-up behave as with Supabase's "Confirm email".
   let confirmation: { mailError?: string } | null = null
   const outbox: { email: string; redirectTo: string }[] = []
+  const accountOf = (userId: string) => [...accounts].find(([, a]) => a.userId === userId)
+  const as = (userId: string) => {
+    const email = accountOf(userId)?.[0]
+    return db.asUser(userId, email ? { email } : {})
+  }
+
+  // For the real account function: what Supabase's admin calls and sign-in do.
+  const refuse = (code: string) => { throw Object.assign(new Error(code), { code }) }
+  const accountDeps: Deps = {
+    rpc: db.service,
+    rpcAs: async (token, name, args) => as(token.replace('dev-', '')).rpc(name, args),
+    async createUser(email, password) {
+      const userId = randomUUID()
+      await db.register(userId)
+      accounts.set(email, { password, userId, confirmed: true })
+      return userId
+    },
+    async deleteUser(id) {
+      accounts.delete(accountOf(id)![0])
+      await db.sql('delete from auth.users where id = $1', [id])
+    },
+    emailOf: async id => accountOf(id)?.[0] ?? null,
+    async signIn(email, password) {
+      const account = accounts.get(email)
+      if (account?.password !== password) refuse('invalid_credentials')
+      return { access_token: `dev-${account!.userId}`, refresh_token: email }
+    },
+    async setPassword(id, password) { accountOf(id)![1].password = password },
+    log: line => console.error(line)
+  }
   const streams = new Map<ServerResponse, string>()
 
   const listener = await db.connect()
@@ -46,13 +77,18 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       return
     }
     if (req.method !== 'POST') return send(res, 404, { message: 'NOT_FOUND' })
-    const body = await readJson(req)
+    if (path.pathname === '/functions/v1/account') {
+      const { authorization = '' } = req.headers
+      const answer = await serve(
+        new Request(path, { method: 'POST', headers: { authorization }, body: await readText(req) }), accountDeps, 'dev')
+      return send(res, answer.status, await answer.json())
+    }
+    const body = JSON.parse(await readText(req) || '{}')
 
     if (path.pathname.startsWith('/rpc/')) {
       const id = req.headers['x-dev-user'] as string | undefined
       if (!id) return send(res, 400, { message: 'permission denied: signed out' })
-      const user = db.asUser(id, { is_anonymous: req.headers['x-dev-anon'] === 'true' })
-      return send(res, 200, await user.rpc(path.pathname.slice('/rpc/'.length), body))
+      return send(res, 200, await as(id).rpc(path.pathname.slice('/rpc/'.length), body))
     }
     if (path.pathname === '/auth') {
       const { action, email, password, redirectTo } = body
@@ -112,7 +148,7 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'access-control-allow-methods': 'GET, POST',
-        'access-control-allow-headers': 'content-type, x-dev-user, x-dev-anon'
+        'access-control-allow-headers': 'authorization, content-type, x-dev-user'
       })
       return res.end()
     }

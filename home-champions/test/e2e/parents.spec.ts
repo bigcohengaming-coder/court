@@ -29,12 +29,7 @@ async function unlock(page: Page, pin = '1234') {
 /** A join request from someone new. */
 async function ask(home: Home, name: string) {
   const [{ join_code }] = await home.sql('select join_code from public.households')
-  const who = { ...home.kids[0], userId: crypto.randomUUID(), memberId: '' }
-  const res = await fetch(`${process.env.HC_API_URL}/rpc/join_household`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-dev-user': who.userId, 'x-dev-anon': 'true' },
-    body: JSON.stringify({ p_code: join_code, p_name: name })
-  })
-  expect(res.ok).toBe(true)
+  await (await home.member()).rpc('join_household', { p_code: join_code, p_name: name })
 }
 
 test('PIN opens the area and it locks again', async ({ page, request }) => {

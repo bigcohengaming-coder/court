@@ -7,7 +7,7 @@ afterEach(() => db.close())
 
 test('creates a household with its opener as owner and parent', async () => {
   const u = db.asUser()
-  const { join_code } = await u.rpc('create_household', { p_name: ' בית כהן ', p_owner_name: 'אמא', p_pin: '1234' })
+  const { join_code } = await u.rpc('create_household', { p_name: ' בית כהן ', p_owner_name: 'אמא', p_pin: '1234', p_username: 'mom' })
   expect(join_code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/)
   const s = await u.rpc('get_state')
   expect(s.me).toMatchObject({ name: 'אמא', role: 'parent', status: 'active', isOwner: true })
@@ -16,28 +16,28 @@ test('creates a household with its opener as owner and parent', async () => {
 
 test('an anonymous user cannot open a household', async () => {
   const u = db.asUser(undefined, { is_anonymous: true })
-  await expect(u.rpc('create_household', { p_name: 'א', p_owner_name: 'ב', p_pin: '1234' })).rejects.toThrow('NOT_ALLOWED')
+  await expect(u.rpc('create_household', { p_name: 'א', p_owner_name: 'ב', p_pin: '1234', p_username: 'mom' })).rejects.toThrow('NOT_ALLOWED')
 })
 
 test.each([['', 'אמא', '1234'], ['בית', ' ', '1234'], ['בית', 'אמא', '123'], ['בית', 'אמא', '12a4'], ['בית', 'א'.repeat(31), '1234']])(
   'refuses bad details %#', async (n, o, p) => {
-    await expect(db.asUser().rpc('create_household', { p_name: n, p_owner_name: o, p_pin: p })).rejects.toThrow('BAD_INPUT')
+    await expect(db.asUser().rpc('create_household', { p_name: n, p_owner_name: o, p_pin: p, p_username: 'mom' })).rejects.toThrow('BAD_INPUT')
   })
 
 test('nobody without a household sees anything', async () => {
-  expect(await db.asUser().rpc('get_state')).toEqual({ me: null })
+  expect(await db.asUser().rpc('get_state')).toEqual({ me: null, username: null })
 })
 
 test('pending member sees nothing, and the code works typed in lower case', async () => {
   const { join_code } = await makeHome(db, [])
-  const u = db.asUser()
+  const u = await db.member()
   expect(await u.rpc('join_household', { p_code: ` ${join_code.toLowerCase()} `, p_name: 'נועה' })).toEqual({ ok: true })
-  expect(await u.rpc('get_state')).toEqual({ me: { status: 'pending' } })
+  expect(await u.rpc('get_state')).toMatchObject({ me: { status: 'pending' } })
 })
 
 test('only the owner decides', async () => {
   const { owner, parent2, join_code } = await makeHome(db, [], true)
-  const u = db.asUser()
+  const u = await db.member()
   await u.rpc('join_household', { p_code: join_code, p_name: 'נועה' })
   const id = (await owner.rpc('get_state')).members.find((m: any) => m.status === 'pending').id
   expect((await parent2.rpc('get_state')).members.some((m: any) => m.status === 'pending')).toBe(false)
@@ -49,24 +49,24 @@ test('only the owner decides', async () => {
 
 test('a rejected person sees nothing and may ask again', async () => {
   const { owner, join_code } = await makeHome(db, [])
-  const u = db.asUser()
+  const u = await db.member()
   await u.rpc('join_household', { p_code: join_code, p_name: 'זר' })
   const id = (await owner.rpc('get_state')).members.find((m: any) => m.status === 'pending').id
   await owner.rpc('decide_member', { p_member_id: id, p_approve: false, p_role: null })
-  expect(await u.rpc('get_state')).toEqual({ me: { status: 'rejected' } })
+  expect(await u.rpc('get_state')).toMatchObject({ me: { status: 'rejected' } })
   expect(await u.rpc('join_household', { p_code: join_code, p_name: 'נועה' })).toEqual({ ok: true })
-  expect(await u.rpc('get_state')).toEqual({ me: { status: 'pending' } })
+  expect(await u.rpc('get_state')).toMatchObject({ me: { status: 'pending' } })
 })
 
 test('someone already in a home cannot join or open another', async () => {
-  const { kids, join_code } = await makeHome(db, ['נועה'])
+  const { owner, kids, join_code } = await makeHome(db, ['נועה'])
   await expect(kids[0].rpc('join_household', { p_code: join_code, p_name: 'שוב' })).rejects.toThrow('BAD_STATE')
-  await expect(kids[0].rpc('create_household', { p_name: 'א', p_owner_name: 'ב', p_pin: '1234' })).rejects.toThrow('BAD_STATE')
+  await expect(owner.rpc('create_household', { p_name: 'א', p_owner_name: 'ב', p_pin: '1234', p_username: 'mom' })).rejects.toThrow('BAD_STATE')
 })
 
 test('bad join codes are limited', async () => {
   const { join_code } = await makeHome(db, [])
-  const u = db.asUser()
+  const u = await db.member()
   for (let i = 0; i < 10; i++)
     expect(await u.rpc('join_household', { p_code: 'AAAAAAAA', p_name: 'x' })).toEqual({ ok: false, reason: 'BAD_CODE' })
   expect(await u.rpc('join_household', { p_code: join_code, p_name: 'x' })).toEqual({ ok: false, reason: 'TOO_MANY' })
@@ -78,7 +78,7 @@ test('login code moves a member to a new user, once', async () => {
   const phone = db.asUser()
   expect(await phone.rpc('redeem_login_code', { p_code: code })).toEqual({ ok: true })
   expect((await phone.rpc('get_state')).me.id).toBe(kids[0].memberId)
-  expect(await kids[0].rpc('get_state')).toEqual({ me: null })
+  expect(await kids[0].rpc('get_state')).toMatchObject({ me: null })
   expect(await db.asUser().rpc('redeem_login_code', { p_code: code })).toEqual({ ok: false, reason: 'BAD_CODE' })
 })
 
@@ -119,10 +119,10 @@ test('the owner cannot be removed or demoted', async () => {
 test('a removed member loses access and rotating the code retires the old one', async () => {
   const { owner, kids, join_code } = await makeHome(db, ['נועה'])
   await owner.rpc('remove_member', { p_member_id: kids[0].memberId })
-  expect(await kids[0].rpc('get_state')).toEqual({ me: { status: 'removed' } })
+  expect(await kids[0].rpc('get_state')).toMatchObject({ me: { status: 'removed' } })
   const next = await owner.rpc('rotate_join_code')
   expect(next).not.toBe(join_code)
-  expect(await db.asUser().rpc('join_household', { p_code: join_code, p_name: 'x' })).toEqual({ ok: false, reason: 'BAD_CODE' })
+  expect(await (await db.member()).rpc('join_household', { p_code: join_code, p_name: 'x' })).toEqual({ ok: false, reason: 'BAD_CODE' })
 })
 
 test('changes are announced without any content', async () => {
@@ -141,7 +141,7 @@ test('the owner changes a role', async () => {
 })
 
 test('join and login codes share one attempt limit', async () => {
-  const u = db.asUser()
+  const u = await db.member()
   for (let i = 0; i < 5; i++) {
     await u.rpc('join_household', { p_code: 'AAAAAAAA', p_name: 'x' })
     await u.rpc('redeem_login_code', { p_code: 'AAAAAAAA' })

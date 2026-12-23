@@ -8,7 +8,6 @@ const GIRLS = ['נועה', 'מיה', 'אביגיל-שושנה בת-ציון']
 export type Person = {
   userId: string
   memberId: string
-  anon: boolean
   rpc<T = any>(name: string, args?: Record<string, unknown>): Promise<T>
 }
 
@@ -23,24 +22,28 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     if (!res.ok()) throw new Error(`${path}: ${body.message}`)
     return body
   }
-  const person = (anon: boolean): Person => {
+  const person = (): Person => {
     const userId = randomUUID()
-    return {
-      userId, anon, memberId: '',
-      rpc: (name, args = {}) => post(`/rpc/${name}`, args, { 'x-dev-user': userId, 'x-dev-anon': String(anon) })
-    }
+    return { userId, memberId: '', rpc: (name, args = {}) => post(`/rpc/${name}`, args, { 'x-dev-user': userId }) }
   }
   const sql = <T = any>(text: string, params: unknown[] = []): Promise<T[]> => post('/test/sql', { sql: text, params })
+  /** Someone with a username, which joining takes. */
+  const member = async (username = `user-${randomUUID().slice(0, 13)}`) => {
+    const who = person()
+    await sql('insert into auth.users (id) values ($1)', [who.userId])
+    await sql('insert into public.accounts (user_id, username) values ($1, $2)', [who.userId, username])
+    return who
+  }
 
   await post('/test/reset', {})
-  const owner = person(false)
-  const { join_code } = await owner.rpc('create_household', { p_name: 'משפחת כהן', p_owner_name: 'אמא', p_pin: '1234' })
+  const owner = person()
+  const { join_code } = await owner.rpc('create_household', { p_name: 'משפחת כהן', p_owner_name: 'אמא', p_pin: '1234', p_username: 'mom' })
   await owner.rpc('parent_unlock', { p_pin: '1234' })
   owner.memberId = (await owner.rpc('get_state')).me.id
 
   const kids: Person[] = []
   for (const name of children) {
-    const kid = person(true)
+    const kid = await member()
     await kid.rpc('join_household', { p_code: join_code, p_name: name })
     kid.memberId = (await sql('select id from public.members where user_id = $1', [kid.userId]))[0].id
     await owner.rpc('decide_member', { p_member_id: kid.memberId, p_approve: true, p_role: 'child', p_gender: GIRLS.includes(name) ? 'female' : 'male' })
@@ -64,13 +67,13 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     select household_id, $2, $3, $1, 'earn', app.week_of(now()) from public.members where id = $4`,
     [amount, kid ? 'personal' : 'group', kid?.memberId ?? null, owner.memberId])
 
-  return { owner, kids, sql, addTask, addPrize, give }
+  return { owner, kids, member, sql, addTask, addPrize, give }
 }
 
 /** Makes the context that person's phone. */
 export const signIn = (context: BrowserContext, who: Person) => context.addInitScript(user => {
   localStorage.setItem('hc.devUser', user)
-}, JSON.stringify({ id: who.userId, anon: who.anon }))
+}, JSON.stringify({ id: who.userId }))
 
 export async function phoneOf(browser: Browser, who: Person) {
   const context = await browser.newContext()

@@ -43,7 +43,7 @@ async function openHome(page: Page) {
 async function rpc(page: Page, name: string, args: Record<string, unknown> = {}) {
   const user = await page.evaluate(() => JSON.parse(localStorage.getItem('hc.devUser')!))
   const res = await page.request.post(`${api()}/rpc/${name}`, {
-    data: args, headers: { 'x-dev-user': user.id, 'x-dev-anon': String(user.anon) }
+    data: args, headers: { 'x-dev-user': user.id }
   })
   expect(res.ok()).toBe(true)
   return res.json()
@@ -152,7 +152,7 @@ test('an owner who never finished opening the home can, after signing in', async
   await page.getByLabel('אימייל').fill('mom@example.com')
   await page.getByLabel('סיסמה').fill('wrong-password')
   await page.getByRole('button', { name: 'כניסה', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('האימייל או הסיסמה לא נכונים.')
+  await expect(page.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
   await page.getByLabel('סיסמה').fill('password-123')
   await page.getByRole('button', { name: 'כניסה', exact: true }).click()
 

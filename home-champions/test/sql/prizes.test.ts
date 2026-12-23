@@ -245,7 +245,7 @@ test('a child approved mid-vote must also vote', async () => {
 test('a final vote waits for an approval in progress', async () => {
   const { owner, kids: [, b, c], join_code, id } = await proposed()
   await yes(b, id)
-  const late = db.asUser()
+  const late = await db.member()
   await late.rpc('join_household', { p_code: join_code, p_name: 'תום' })
   const [{ id: lateId }] = await db.sql('select id from public.members where user_id=$1', [late.id])
   const commit = await held(owner, `select public.decide_member($1, true, 'child', 'male')`, [lateId])

@@ -178,6 +178,13 @@ const EmailField = ({ error }: { error?: string }) =>
 
 // ------------------------------------------------------------------------- the views
 
+// TODO(usernames): until these screens ask for a username, everyone gets one that nobody knows.
+const someUsername = () => `user-${crypto.randomUUID().slice(0, 13)}`
+async function someUser() {
+  // Someone signed in already may have a membership to go back to.
+  if (!await api.userId()) await api.createUser(someUsername(), crypto.randomUUID())
+}
+
 type Done = () => Promise<void>
 type Answer = { ok: true } | { ok: false; reason: string }
 
@@ -199,7 +206,7 @@ function Join({ done }: { done: Done }) {
       ['name', filled(name), 'איך קוראים לך?']
     ])
     if (wrong) return wrong
-    await api.signInAnonymously()
+    await someUser()
     const r = await unlessDone(() => api.rpc<Answer>('join_household', { p_code: code, p_name: name }))
     if (!r.ok) return errorsFor(r.reason)
     await done()
@@ -240,7 +247,7 @@ function Open({ done }: { done: Done }) {
   async function create({ home, name, pin }: Record<string, string>) {
     newHome.opening()
     try {
-      await api.rpc('create_household', { p_name: home, p_owner_name: name, p_pin: pin })
+      await api.rpc('create_household', { p_name: home, p_owner_name: name, p_pin: pin, p_username: someUsername() })
     } catch (e) {
       // It was created after all, and only the answer was lost: show it.
       if (codeOf(e) !== 'BAD_STATE') {
@@ -320,7 +327,7 @@ function LoginCode({ done }: { done: Done }) {
   async function redeem({ code }: Record<string, string>) {
     const wrong = failed([['code', filled(code), 'צריך את קוד הכניסה.']])
     if (wrong) return wrong
-    await api.signInAnonymously()
+    await someUser()
     const r = await unlessDone(() => api.rpc<Answer>('redeem_login_code', { p_code: code }))
     if (!r.ok) return errorsFor(r.reason)
     await done()

@@ -1,3 +1,7 @@
 # Cron sends no user token. The function checks a shared secret itself, before anything else.
 [functions.send-push]
 verify_jwt = false
+
+# People call it before they are signed in. Where a caller must be known it checks the token itself.
+[functions.account]
+verify_jwt = false

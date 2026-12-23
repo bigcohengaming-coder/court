@@ -307,7 +307,7 @@ test('who is told', async () => {
   await a.rpc('claim_task', { p_task_id: bought })
   expect(await told(() => a.rpc('request_buyout', { p_task_id: bought }), 'approval')).toEqual(parents)
   expect(await told(() => a.rpc('propose_prize', { p_prize_id: pizza, p_request_id: crypto.randomUUID() }), 'approval')).toEqual([0, 0, 0, 1])
-  expect(await told(() => db.asUser().rpc('join_household', { p_code: join_code, p_name: 'תום' }), 'approval'))
+  expect(await told(async () => (await db.member()).rpc('join_household', { p_code: join_code, p_name: 'תום' }), 'approval'))
     .toEqual([1, 0, 0, 0])
 
   await db.sql(`update public.tasks set counted_week = $2 where id = $1`, [p_task_id, WEEK])

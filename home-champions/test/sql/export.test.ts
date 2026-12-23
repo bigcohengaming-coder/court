@@ -28,9 +28,9 @@ test('the backup holds the home and its history, and no secrets', async () => {
   // Nor what a later migration might add to a table, nor those who never got in.
   await db.sql(`alter table public.chores add column later_secret text default 'do-not-export'`)
   await db.sql(`alter table public.purchases add column later_secret2 text default 'do-not-export'`)
-  const pendingUser = db.asUser()
+  const pendingUser = await db.member()
   await pendingUser.rpc('join_household', { p_code: join_code, p_name: 'ממתינה' })
-  const rejected = db.asUser()
+  const rejected = await db.member()
   await rejected.rpc('join_household', { p_code: join_code, p_name: 'נדחה' })
   const [{ id: rejectedId }] = await db.sql('select id from public.members where user_id = $1', [rejected.id])
   await owner.rpc('decide_member', { p_member_id: rejectedId, p_approve: false, p_role: null })

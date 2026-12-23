@@ -1,5 +1,4 @@
-// The shape of get_state(): migrations 001 (base), 002 (parentUntil),
-// the members in 007 and app.state_extra in 009.
+// The shape of get_state(), in migration 010, and app.state_extra in 009.
 
 export type Role = 'child' | 'parent'
 export type Gender = 'male' | 'female'
@@ -28,6 +27,8 @@ export type Member = {
   id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean
   /** A child's; null for a parent. */
   gender: Gender | null
+  /** Sent to parents only; null for someone from before there were usernames. */
+  username?: string | null
 }
 
 export type TaskStatus = 'open' | 'claimed' | 'submitted' | 'buyout_requested' | 'with_parent' | 'done' | 'cancelled'
@@ -67,7 +68,11 @@ export type Chore = {
   weekdays: number[]
 }
 
-export type ActiveState = {
+/** The username of whoever is signed in. Missing when signed out, and in a state cached before
+ * there were usernames. */
+type Own = { username?: string | null }
+
+export type ActiveState = Own & {
   me: Me
   household: Household
   members: Member[]
@@ -85,7 +90,7 @@ export type ActiveState = {
 }
 
 /** For someone with no home, or not (or no longer) let into one. */
-export type OutsideState = { me: null | { status: Exclude<MemberStatus, 'active'> } }
+export type OutsideState = Own & { me: null | { status: Exclude<MemberStatus, 'active'> } }
 
 export type State = ActiveState | OutsideState
 

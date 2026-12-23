@@ -10,7 +10,7 @@ const member = async (of: { rpc(n: string): Promise<any> }, id: string) =>
 
 async function pending() {
   const home = await makeHome(db, [])
-  const u = db.asUser()
+  const u = await db.member()
   await u.rpc('join_household', { p_code: home.join_code, p_name: 'נועה' })
   const id = (await home.owner.rpc('get_state')).members.find((m: any) => m.status === 'pending').id as string
   return { ...home, id }

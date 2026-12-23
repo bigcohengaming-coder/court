@@ -1,6 +1,6 @@
 // The only module that talks to a server: Supabase, or test/dev-server.ts while developing.
 import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
-import { AppError, isPaused, toAppError } from './errors'
+import { AppError, codeOf, isPaused, toAppError } from './errors'
 
 export type Api = {
   rpc<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>
@@ -8,15 +8,22 @@ export type Api = {
   userId(): Promise<string | null>
   /** The signed-in user as this phone remembers it: at once, offline too, without checking. */
   storedUserId(): string | null
-  /** The email of the signed-in account; null when signed out or anonymous. */
+  /** The email of the signed-in account; null when signed out, or for a user who has only a username. */
   account(): Promise<string | null>
-  /** Keeps the current session if there is one: a new user would lose the membership. */
-  signInAnonymously(): Promise<void>
+  /** Throws USERNAME_TAKEN or BAD_USERNAME if it cannot be had. */
+  checkUsername(username: string): Promise<void>
+  /** Makes a user with no email, and signs in. Safe to repeat after a lost answer. */
+  createUser(username: string, password: string): Promise<void>
   /** 'confirm': the account is made, and signs in only after its emailed link is clicked. */
   signUp(email: string, password: string): Promise<'in' | 'confirm'>
   /** Sends the confirmation email again. */
   resend(email: string): Promise<void>
-  signIn(email: string, password: string): Promise<void>
+  /** With a username, or with an email, which only the parent who opened a home has. */
+  signIn(login: string, password: string): Promise<void>
+  /** For a parent with the area open: a new password for a member of the home. */
+  resetPassword(memberId: string, password: string): Promise<void>
+  /** On this phone only. Works offline too. */
+  signOut(): Promise<void>
   /** Calls back with the stored user on every auth event, which may well be the same user. */
   onAuthChange(cb: (userId: string | null) => void): () => void
   /** Calls back when the home changes, and whenever the connection is (re)made. */
@@ -39,6 +46,66 @@ export const configured = Boolean(devUrl || (url && key))
 const authError = (e: { message: string; status?: number; code?: string }) => {
   const known = toAppError(e.message, e.status)
   return known.code === 'UNKNOWN' && e.code ? new AppError(e.code) : known
+}
+
+// The address of a user with only a username is made up, by the account function.
+const ownEmail = (email?: string) => (email && !email.endsWith('@user.invalid') ? email : null)
+
+type Tokens = { access_token: string; refresh_token: string }
+
+/** What goes through the account function (supabase/functions/account), which answers a refusal
+ * with { error: CODE }. */
+function usernames(base: string, { headers, token, enter }: {
+  headers: Record<string, string>
+  /** The signed-in user's; null when signed out. */
+  token(): Promise<string | null>
+  /** Makes these this phone's session. */
+  enter(tokens: Tokens): Promise<void>
+}) {
+  async function call<T>(body: object, authorization: Record<string, string> = {}): Promise<T> {
+    let status: number, text: string
+    try {
+      const res = await fetch(`${base}/functions/v1/account`, {
+        method: 'POST', signal: AbortSignal.timeout(TIMEOUT),
+        headers: { 'content-type': 'application/json', ...headers, ...authorization }, body: JSON.stringify(body)
+      })
+      status = res.status
+      text = await res.text()
+    } catch {
+      throw new AppError('OFFLINE')
+    }
+    let answer: (T & { error?: string }) | null = null
+    try { answer = JSON.parse(text) } catch { /* a gateway's own page */ }
+    if (status !== 200 || !answer || answer.error) throw toAppError(answer?.error ?? '', status)
+    return answer
+  }
+  const signIn = async (username: string, password: string) =>
+    enter(await call<Tokens>({ action: 'sign_in', username, password }))
+
+  return {
+    signIn,
+    async checkUsername(username: string) { await call({ action: 'check', username }) },
+    async createUser(username: string, password: string) {
+      let taken = false
+      try {
+        await call({ action: 'create', username, password })
+      } catch (e) {
+        // Perhaps by an earlier try, whose answer was lost: then the password fits.
+        if (codeOf(e) !== 'USERNAME_TAKEN') throw e
+        taken = true
+      }
+      try {
+        await signIn(username, password)
+      } catch (e) {
+        throw taken && codeOf(e) === 'invalid_credentials' ? new AppError('USERNAME_TAKEN') : e
+      }
+    },
+    async resetPassword(memberId: string, password: string) {
+      const mine = await token()
+      if (!mine) throw new AppError('NOT_ALLOWED')
+      await call({ action: 'reset_password', memberId, password }, { authorization: `Bearer ${mine}` })
+    }
+  }
 }
 
 function supabaseApi(): Api {
@@ -81,7 +148,17 @@ function supabaseApi(): Api {
     if (error) throw authError(error)
   }
 
+  const { signIn, ...byUsername } = usernames(url!, {
+    headers: { apikey: key! },
+    async token() {
+      await userId()
+      return (await client().auth.getSession()).data.session?.access_token ?? null
+    },
+    enter: async tokens => done(await client().auth.setSession(tokens))
+  })
+
   return {
+    ...byUsername,
     async rpc<T>(name: string, args: Record<string, unknown> = {}) {
       // Without this, a call made while the session cannot be renewed goes out as nobody's.
       await userId()
@@ -92,11 +169,7 @@ function supabaseApi(): Api {
     userId,
     storedUserId,
     async account() {
-      const user = (await client().auth.getSession()).data.session?.user
-      return user && !user.is_anonymous ? user.email ?? null : null
-    },
-    async signInAnonymously() {
-      if (!(await userId())) done(await client().auth.signInAnonymously())
+      return ownEmail((await client().auth.getSession()).data.session?.user.email)
     },
     async signUp(email, password) {
       const options = { emailRedirectTo: location.origin }
@@ -109,7 +182,11 @@ function supabaseApi(): Api {
     },
     resend: async email =>
       done(await client().auth.resend({ type: 'signup', email, options: { emailRedirectTo: location.origin } })),
-    signIn: async (email, password) => done(await client().auth.signInWithPassword({ email, password })),
+    signIn: async (login, password) => login.includes('@')
+      ? done(await client().auth.signInWithPassword({ email: login.trim(), password }))
+      : signIn(login, password),
+    // The session is gone from the phone whatever this answers.
+    async signOut() { await client().auth.signOut({ scope: 'local' }) },
     onAuthChange(cb) {
       // Not the event's session: that is also null when an expired one cannot be renewed offline.
       // Deferred: calling Supabase from inside this callback deadlocks it.
@@ -128,9 +205,9 @@ function supabaseApi(): Api {
 function devApi(base: string): Api {
   const STORE = 'hc.devUser'
   const listeners = new Set<(userId: string | null) => void>()
-  const user = (): { id: string; anon: boolean; email?: string } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
-  const become = (id: string, anon: boolean, email?: string) => {
-    localStorage.setItem(STORE, JSON.stringify({ id, anon, email }))
+  const user = (): { id: string; email?: string } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
+  const become = (id: string, email: string) => {
+    localStorage.setItem(STORE, JSON.stringify({ id, email }))
     listeners.forEach(cb => cb(id))
   }
 
@@ -151,24 +228,39 @@ function devApi(base: string): Api {
 
   const auth = async (action: 'signUp' | 'signIn' | 'resend', email: string, password?: string) => {
     const { userId } = await post<{ userId?: string }>('/auth', { action, email, password, redirectTo: location.origin })
-    if (userId) become(userId, false, email)
+    if (userId) become(userId, email)
     return userId ? 'in' as const : 'confirm' as const
   }
 
+  // The dev server's tokens: `dev-` and the user's id, and the address.
+  const { signIn, ...byUsername } = usernames(base, {
+    headers: {},
+    async token() {
+      const u = user()
+      return u && `dev-${u.id}`
+    },
+    async enter(tokens) { become(tokens.access_token.replace('dev-', ''), tokens.refresh_token) }
+  })
+
   return {
+    ...byUsername,
     async rpc<T>(name: string, args: Record<string, unknown> = {}) {
       const u = user()
-      return post<T>(`/rpc/${name}`, args, u ? { 'x-dev-user': u.id, 'x-dev-anon': String(u.anon) } : {})
+      return post<T>(`/rpc/${name}`, args, u ? { 'x-dev-user': u.id } : {})
     },
     userId: async () => user()?.id ?? null,
     storedUserId: () => user()?.id ?? null,
-    account: async () => user()?.email ?? null,
-    async signInAnonymously() {
-      if (!user()) become(crypto.randomUUID(), true)
-    },
+    account: async () => ownEmail(user()?.email),
     signUp: (email, password) => auth('signUp', email, password),
     async resend(email) { await auth('resend', email) },
-    async signIn(email, password) { await auth('signIn', email, password) },
+    async signIn(login, password) {
+      if (login.includes('@')) await auth('signIn', login.trim(), password)
+      else await signIn(login, password)
+    },
+    async signOut() {
+      localStorage.removeItem(STORE)
+      listeners.forEach(cb => cb(null))
+    },
     onAuthChange(cb) {
       listeners.add(cb)
       return () => { listeners.delete(cb) }
