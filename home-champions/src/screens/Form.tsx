@@ -1,4 +1,5 @@
-// The form of the opening screens, its fields, and what may be typed in them.
+// The form of the opening screens, its fields, and what may be typed in them. The parents' area
+// sets passwords with it too.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { codeOf, messageFor } from '../errors'

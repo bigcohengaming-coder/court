@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { build, preview } from 'vite'
-import { makeHome, signIn, type Person } from './home.ts'
+import { enter, leave, makeHome, PASSWORD, signIn, type Person } from './home.ts'
 
 type Home = Awaited<ReturnType<typeof makeHome>>
 
@@ -18,15 +18,16 @@ type Phone = {
   subscribed?: string
   installed?: boolean
   supported?: boolean
+  /** The browser fails to unsubscribe, until this is taken back. */
+  stuck?: boolean
 }
 
 /** Replaces Notification, PushManager and the service worker. What it holds survives a reload. */
-const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permission = 'default', answer = 'granted', subscribed, installed = true, supported = true, key }) => {
+const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permission = 'default', answer = 'granted', subscribed, installed = true, supported = true, stuck = false, key }) => {
   if (installed) Object.defineProperty(navigator, 'standalone', { get: () => true })
-  const endpoint = 'https://push.example/this-phone'
-  type Fake = { permission: string; sub: string | null; log: string[] }
+  type Fake = { permission: string; sub: string | null; log: string[]; stuck: boolean; ended: number }
   const saved: Fake = JSON.parse(localStorage.getItem('fake.push') ?? 'null') ??
-    { permission, sub: subscribed ?? null, log: [] }
+    { permission, sub: subscribed ?? null, log: [], stuck, ended: 0 }
   const keep = () => localStorage.setItem('fake.push', JSON.stringify(saved))
   keep()
   if (!supported) {
@@ -55,13 +56,17 @@ const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permis
   Object.defineProperty(window, 'PushManager', { value: function PushManager() {} })
 
   const bytes = (b64: string) => Uint8Array.from(atob(b64.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
-  const subscription = () => saved.sub === null ? null : {
+  // Every subscription has an address of its own.
+  const endpointNow = () => 'https://push.example/this-phone' + (saved.ended || '')
+  const subscription = (endpoint = endpointNow()) => saved.sub === null ? null : {
     endpoint,
     options: { applicationServerKey: bytes(saved.sub).buffer },
     toJSON: () => ({ endpoint, keys: { p256dh: 'p256dh-of-' + saved.sub!.slice(0, 4), auth: 'auth-of-this-phone' } }),
     async unsubscribe() {
+      if (saved.stuck) throw new DOMException('no', 'AbortError')
       saved.log.push('unsubscribed')
       saved.sub = null
+      saved.ended++
       keep()
       return true
     }
@@ -78,7 +83,9 @@ const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permis
       }
     }
   }
-  const worker = Object.assign(new EventTarget(), { register: () => Promise.resolve(registration) })
+  const worker = Object.assign(new EventTarget(), {
+    register: () => Promise.resolve(registration), getRegistration: () => later(registration)
+  })
   Object.defineProperty(worker, 'ready', { get: () => later(registration) })
   Object.defineProperty(navigator, 'serviceWorker', { get: () => worker })
 }, { ...phone, key: KEY })
@@ -89,8 +96,9 @@ const phoneKey = (page: Page): Promise<string | null> => page.evaluate(() => JSO
 const setKey = (home: Home, key: string) =>
   home.sql(`update app.push_config set vapid_public = $1, vapid_private = 'private'`, [key])
 const saved = (home: Home) => home.sql(`select member_id, endpoint, p256dh, auth from public.push_subscriptions`)
-const row = (who: Person) => ({
-  member_id: who.memberId, endpoint: 'https://push.example/this-phone',
+/** `after` this many subscriptions of the phone that ended. */
+const row = (who: Person, after = 0) => ({
+  member_id: who.memberId, endpoint: 'https://push.example/this-phone' + (after || ''),
   p256dh: 'p256dh-of-' + KEY.slice(0, 4), auth: 'auth-of-this-phone'
 })
 
@@ -153,7 +161,7 @@ test('turning off removes the phone, and it stays off', async ({ page, request }
   expect(await saved(home)).toEqual([])
   await enable(page).click()
   await expect(panel(page)).toContainText('פועלות')
-  await expect.poll(() => saved(home)).toEqual([row(home.kids[0])])
+  await expect.poll(() => saved(home)).toEqual([row(home.kids[0], 1)])
 })
 
 test('a dismissed card stays away, and the permanent button stays', async ({ page, request }) => {
@@ -219,7 +227,7 @@ test('a subscription made with another key is replaced on start', async ({ page,
   const home = await makeHome(request)
   await setKey(home, KEY)
   await open(page, home.kids[0], { permission: 'granted', subscribed: OTHER_KEY })
-  await expect.poll(() => saved(home)).toEqual([row(home.kids[0])])
+  await expect.poll(() => saved(home)).toEqual([row(home.kids[0], 1)])
   expect(await phoneLog(page)).toEqual(['unsubscribed', 'subscribed'])
   expect(await phoneKey(page)).toBe(KEY)
 })
@@ -245,10 +253,129 @@ test('someone who was removed and came back, with the app open throughout, is to
   await refreshNow()
   await expect(page.getByRole('button', { name: 'להצטרף שוב' })).toBeVisible()
   expect(await saved(home)).toEqual([])
-  await noa.rpc('redeem_login_code', { p_code: await home.owner.rpc('create_login_code', { p_member_id: noa.memberId }) })
+  await home.admit(noa, 'נועה')
   await refreshNow()
   await expect(greeting(page)).toBeVisible()
   await expect.poll(() => saved(home)).toEqual([row(noa)])
+})
+
+// -------------------------------------------------------------- one phone, one user after another
+
+/** A home with two children who can sign in, and a phone on which the first has notifications on. */
+async function shared(page: Page, request: Parameters<typeof makeHome>[0], phone: Phone = {}) {
+  const home = await makeHome(request, [])
+  await setKey(home, KEY)
+  const noa = await home.admit(await home.member('noa', PASSWORD), 'נועה')
+  const itay = await home.admit(await home.member('itay', PASSWORD), 'איתי')
+  await fakePush(page, { permission: 'granted', ...phone })
+  await page.goto('/')
+  await signInHere(page, 'noa')
+  await expect(greeting(page)).toContainText('נועה')
+  await expect.poll(() => saved(home)).toEqual([row(noa)])
+  return { home, noa, itay }
+}
+async function signInHere(page: Page, username: string) {
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await enter(page, username)
+}
+const signedOut = (page: Page) => expect(page.getByRole('button', { name: 'כבר יש לי משתמש' })).toBeVisible({ timeout: 6000 })
+const release = (page: Page) => page.evaluate(() => {
+  localStorage.setItem('fake.push', JSON.stringify({ ...JSON.parse(localStorage.getItem('fake.push')!), stuck: false }))
+})
+const backToApp = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+
+test('signing out ends the notifications, and the next user gets their own', async ({ page, request }) => {
+  const { home, itay } = await shared(page, request)
+  await leave(page)
+  await signedOut(page)
+  expect(await saved(home)).toEqual([])
+  expect(await phoneKey(page)).toBeNull()
+
+  await signInHere(page, 'itay')
+  await expect(greeting(page)).toContainText('איתי')
+  await expect.poll(() => saved(home)).toEqual([row(itay, 1)])
+  // Nothing was turned off by hand, and the phone has its permission.
+  await expect(panel(page)).toContainText('פועלות')
+})
+
+test('coming back as the same user turns them on again', async ({ page, request }) => {
+  const { home, noa } = await shared(page, request)
+  await leave(page)
+  await signedOut(page)
+  await signInHere(page, 'noa')
+  await expect.poll(() => saved(home)).toEqual([row(noa, 1)])
+})
+
+test('with no connection signing out works, and the phone stops all the same', async ({ page, request }) => {
+  const { home, noa, itay } = await shared(page, request)
+  await page.route('**/rpc/**', route => route.abort('internetdisconnected'))
+  await leave(page)
+  await signedOut(page)
+  expect(await phoneKey(page)).toBeNull()
+  // The server still holds an address, at which nobody is.
+  expect(await saved(home)).toEqual([row(noa)])
+  await page.unroute('**/rpc/**')
+  await signInHere(page, 'itay')
+  await expect.poll(() => saved(home)).toEqual(expect.arrayContaining([row(itay, 1)]))
+})
+
+test('a server that never answers does not hold up signing out', async ({ page, request }) => {
+  await shared(page, request)
+  await page.route('**/rpc/delete_push_subscription', () => { /* no answer */ })
+  await leave(page)
+  await signedOut(page)
+  expect(await phoneKey(page)).toBeNull()
+})
+
+test('a phone that could not stop when its user left stops later, with nobody signed in', async ({ page, request }) => {
+  await shared(page, request, { stuck: true })
+  await page.route('**/rpc/delete_push_subscription', route => route.abort('internetdisconnected'))
+  await leave(page)
+  await signedOut(page)
+  expect(await phoneKey(page)).toBe(KEY)
+  await release(page)
+  await page.reload()
+  await signedOut(page)
+  await expect.poll(() => phoneKey(page)).toBeNull()
+})
+
+test('and a phone that never could belongs to whoever signs in next', async ({ page, request }) => {
+  const { home, itay } = await shared(page, request, { stuck: true })
+  await page.route('**/rpc/delete_push_subscription', route => route.abort('internetdisconnected'))
+  await leave(page)
+  await signedOut(page)
+  await signInHere(page, 'itay')
+  await expect.poll(() => saved(home)).toEqual([row(itay)])
+})
+
+test('coming back to the app while signing out does not subscribe the phone again', async ({ page, request }) => {
+  const { home } = await shared(page, request)
+  let answer!: () => void
+  const held = new Promise<void>(resolve => { answer = resolve })
+  await page.route('**/rpc/delete_push_subscription', async route => { await held; await route.continue() })
+  await leave(page)
+  await expect.poll(() => phoneKey(page)).toBeNull()
+  await backToApp(page)
+  answer()
+  await signedOut(page)
+  await page.waitForTimeout(300)
+  expect(await phoneKey(page)).toBeNull()
+  expect(await saved(home)).toEqual([])
+})
+
+test('after a lost session, someone else who only waits to join does not get the notifications', async ({ page, request }) => {
+  const { home } = await shared(page, request)
+  const dan = await home.member('dan', PASSWORD)
+  await dan.rpc('join_household', { p_code: home.joinCode, p_name: 'דן' })
+  await page.evaluate(() => localStorage.removeItem('hc.devUser'))
+  await page.reload()
+  await signedOut(page)
+  // It may well be the same person who comes back.
+  await page.waitForTimeout(300)
+  expect(await phoneKey(page)).toBe(KEY)
+  await signInHere(page, 'dan')
+  await expect(page.getByRole('heading', { name: 'ממתין לאישור' })).toBeVisible()
+  await expect.poll(() => phoneKey(page)).toBeNull()
 })
 
 test('a start with no connection mends by itself', async ({ page, request }) => {

@@ -78,7 +78,7 @@ export function Parents({ state, act }: { state: ActiveState; act: Act }) {
           <Approvals {...props} />
           <Chores {...props} shape={shape} />
           <PrizeAdmin {...props} shape={shape} />
-          {state.me.isOwner && <Members {...props} shape={shape} />}
+          <Members {...props} shape={shape} />
           <Settings {...props} />
         </div>
       )}

@@ -26,6 +26,8 @@ type View = {
 
 const OFF = 'hc.push.off'              // this phone was turned off by hand
 const DISMISSED = 'hc.push.dismissed'  // the members who put the card away
+const SERVES = 'hc.push.serves'        // the user whose notifications this phone gets
+const NOBODY = '-'                     // there, for a user who signed out and may still be served
 
 // Storage can be full or forbidden; the choice then lasts until the app is closed.
 const read = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
@@ -69,6 +71,10 @@ function worker() {
   })
 }
 
+/** The phone's subscription, if it has one. Does not wait for a worker. */
+const current = async () =>
+  (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription()) ?? null
+
 /** What this run has already told the server. */
 let told = ''
 
@@ -85,8 +91,36 @@ async function subscribeAndSave(memberId: string, key: string) {
   const { endpoint, keys } = sub.toJSON()
   const mark = `${memberId} ${endpoint}`
   if (told === mark) return
+  const user = api.storedUserId()
   await api.rpc('save_push_subscription', { p: { endpoint, p256dh: keys!.p256dh, auth: keys!.auth } })
   told = mark
+  write(SERVES, user)
+}
+
+/** Ends the phone's subscription. Once the browser has ended it nothing arrives, whatever the
+ * server still holds: that is deleted at its first failed send. Failing that, the server's part is
+ * enough too. Throws if the browser did not end it. */
+async function unsubscribe({ tellServer }: { tellServer: boolean }) {
+  told = ''
+  const sub = await current()
+  if (sub) {
+    const [ended] = await Promise.allSettled([
+      sub.unsubscribe(),
+      tellServer && api.rpc('delete_push_subscription', { p_endpoint: sub.endpoint ?? sub.toJSON().endpoint })
+    ])
+    if (ended.status === 'rejected') throw ended.reason
+  }
+  write(SERVES, null)
+}
+
+/** Ends what was left on the phone for another user: one who signed out while it could not be
+ * ended, or one whose session was lost before somebody else signed in. With nobody signed in, a
+ * lost session changes nothing, since the same person is likely to come back. */
+async function endOthers() {
+  const serves = read(SERVES), user = api.storedUserId()
+  if (!serves || serves === user || (!user && serves !== NOBODY)) return
+  // The server would not take it from anyone but that user.
+  await unsubscribe({ tellServer: false }).catch(() => { /* tried again the next time */ })
 }
 
 // One change at a time, so that a start and a tap cannot subscribe over each other.
@@ -100,6 +134,8 @@ function sync(memberId: string, key: string | null) {
     set({ status: 'checking', justOn: false, failed: false, dismissed: dismissers().includes(memberId) })
   }
   void inTurn(async () => {
+    if (isLeaving()) return
+    await endOthers()
     const cannot = blocker(key)
     if (cannot) return set({ status: cannot, justOn: false })
     if (Notification.permission !== 'granted' || read(OFF)) return set({ status: 'off', justOn: false })
@@ -142,16 +178,34 @@ function disable() {
   write(OFF, '1')
   dismiss()
   set({ status: 'off', failed: false })
-  void inTurn(async () => {
-    told = ''
-    try {
-      const sub = await (await worker()).pushManager.getSubscription()
-      if (!sub) return
-      // The phone first: once it has unsubscribed nothing arrives, whatever the server still holds.
-      await sub.unsubscribe()
-      await api.rpc('delete_push_subscription', { p_endpoint: sub.endpoint ?? sub.toJSON().endpoint })
-    } catch { /* a subscription the server still holds is deleted at its first failed send */ }
+  void inTurn(() => unsubscribe({ tellServer: true }).catch(() => {}))
+}
+
+// ------------------------------------------------------------------------- signing out
+
+const PATIENCE = 3000
+
+/** Who is on the way out, for whom nothing may be turned on again meanwhile. */
+let leaving: string | null = null
+const isLeaving = () => leaving !== null && leaving === api.storedUserId()
+
+/** Signs out on this phone, whose notifications were the user's. Works offline too. */
+export async function signOut() {
+  if (isLeaving()) return
+  leaving = api.storedUserId()
+  // At once, in case the app is closed now; and again in its turn, after a save that was under way.
+  write(SERVES, NOBODY)
+  const ended = inTurn(async () => {
+    write(SERVES, NOBODY)
+    await unsubscribe({ tellServer: true }).catch(() => { /* endOthers tries again */ })
   })
+  try {
+    // While still signed in, or the server would refuse. But nobody is kept in by a slow server.
+    await Promise.race([ended, new Promise(resolve => setTimeout(resolve, PATIENCE))])
+    await api.signOut()
+  } finally {
+    leaving = null
+  }
 }
 
 export function usePush() {
@@ -167,17 +221,15 @@ export function usePush() {
 
 /** Call once, at the top of the app. `stale` retries after a connection is back. */
 export function useKeepPush(memberId: string | null, key: string | null, stale: boolean) {
+  const user = api.storedUserId()
   useEffect(() => {
-    if (!memberId) {
-      // Whoever comes next, the same member included, may have been forgotten by the server.
-      told = ''
-      return
-    }
-    const run = () => sync(memberId, key)
+    // Whoever comes next, the same member included, may have been forgotten by the server.
+    if (!memberId) told = ''
+    const run = () => memberId ? sync(memberId, key) : void inTurn(endOthers)
     run()
     // Permission may have been changed in the phone's settings meanwhile.
     const onVisible = () => { if (document.visibilityState === 'visible') run() }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [memberId, key, stale])
+  }, [memberId, user, key, stale])
 }

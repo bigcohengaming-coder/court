@@ -136,7 +136,11 @@ const localCache: Deps['cache'] = {
 }
 
 const createAppStore = () => createStore({
-  call: (name, args) => api.rpc(name, args),
+  // The one action that is not in the database. Named and called like the rest, so that a locked
+  // area, a toast and a refresh go the same way.
+  call: (name, args) => name === 'reset_password'
+    ? api.resetPassword(args.p_member_id as string, args.p_password as string)
+    : api.rpc(name, args),
   // get_state is closed to the signed out.
   load: async () => ((await api.userId()) ? api.rpc<State>('get_state') : { me: null }),
   user: () => api.storedUserId(),

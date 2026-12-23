@@ -1,8 +1,9 @@
-// Who is in the home. For the owner only.
-import { useState } from 'preact/hooks'
+// Who is in the home. Every parent sees the usernames and sets new passwords; the rest is the owner's.
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
+import { errorsFor, fieldOf, Form, mistakes, NewPasswordField, type Errors, type Values } from '../screens/Form'
 import type { Act, ActiveState, Member } from '../types'
-import { Button, CoinIcon, ConfirmDialog, Dialog, JoinCode, Section, ShareJoinCode } from '../ui'
+import { Button, CoinIcon, ConfirmDialog, Dialog, Section, ShareJoinCode } from '../ui'
 
 /** What a member can be: the role, with a child's gender. */
 export const MEMBER_KINDS = [
@@ -24,29 +25,49 @@ const bare = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^\
 export const namesakes = (members: Member[], asking: Member) =>
   members.filter(m => (m.status === 'active' || m.status === 'removed') && bare(m.name) === bare(asking.name))
 
-/** Makes a login code and shows it in a dialog, which the caller puts in the page. */
-export function useLoginCode(members: Member[], act: Act, locked: boolean) {
-  const [login, setLogin] = useState<{ id: string; code: string } | null>(null)
-  const member = members.find(m => m.id === login?.id)
-  const issue = async (m: Member) => {
-    const r = await act('create_login_code', { p_member_id: m.id })
-    if (r.ok) setLogin({ id: m.id, code: r.value as string })
-  }
-  const close = () => setLogin(null)
-  const dialog = (
-    <Dialog open={member !== undefined && !locked} title="קוד כניסה" onClose={() => { if (!locked) close() }}>
-      {member && <>
-        <p>הקוד של <bdi>{member.name}</bdi>{member.status === 'removed' && ', לחזרה לבית'}:</p>
-        <JoinCode code={login!.code} />
-        <p>בטלפון של <bdi>{member.name}</bdi> פותחים את האפליקציה, בוחרים ״יש לי קוד כניסה״ ומקלידים אותו. הקוד טוב לשעה אחת ולשימוש אחד.</p>
-      </>}
-      <div class="actions"><Button variant="plain" onClick={close}>סגירה</Button></div>
-    </Dialog>
+const Username = ({ of }: { of: Member }) => <span class="username">שם המשתמש: <bdi>{of.username}</bdi></span>
+
+/** Said in place of the form, which had the focus. */
+function PasswordSet({ of, mine }: { of: Member; mine: boolean }) {
+  const ref = useRef<HTMLParagraphElement>(null)
+  useEffect(() => ref.current!.focus(), [])
+  return (
+    <>
+      <p ref={ref} role="status" tabIndex={-1}><strong>הסיסמה הוחלפה.</strong></p>
+      <p>{mine ? 'מעכשיו נכנסים איתה.' : <>עכשיו צריך למסור את הסיסמה החדשה ל<bdi>{of.name}</bdi>.</>}</p>
+      <p><Username of={of} /></p>
+    </>
   )
-  return { issue, dialog }
 }
 
-export function Members({ state: { members, household, balances }, act, locked, shape }: {
+/** The content of the dialog that sets a new password. */
+function NewPassword({ of, mine, act, onClose }: { of: Member; mine: boolean; act: Act; onClose: () => void }) {
+  const [done, setDone] = useState(false)
+  async function save({ password }: Values): Promise<Errors | void> {
+    const wrong = mistakes({ password })
+    if (wrong) return wrong
+    const r = await act('reset_password', { p_member_id: of.id, p_password: password })
+    if (r.ok) setDone(true)
+    // What is not about the field is in the toast, as for all that parents do.
+    else if (fieldOf(r.code)) return errorsFor(r.code)
+  }
+  return (
+    <>
+      {done ? <PasswordSet of={of} mine={mine} /> : <>
+        <p><Username of={of} /></p>
+        <p>{mine
+          ? 'הסיסמה הישנה תפסיק לעבוד. כדאי לשמור את החדשה במקום בטוח.'
+          : <>הסיסמה הישנה תפסיק לעבוד. את החדשה צריך למסור ל<bdi>{of.name}</bdi>.</>}</p>
+        <Form submit="להחליף סיסמה" onSubmit={save}>
+          {errors => <NewPasswordField error={errors.password} />}
+        </Form>
+      </>}
+      <div class="actions"><Button variant="plain" onClick={onClose}>{done ? 'סגירה' : 'חזרה'}</Button></div>
+    </>
+  )
+}
+
+export function Members({ state: { me, members, household, balances }, act, locked, shape }: {
   state: ActiveState; act: Act; locked: boolean
   /** Changes whenever something above or in this section moves. */
   shape: string
@@ -56,10 +77,11 @@ export function Members({ state: { members, household, balances }, act, locked, 
   const [changing, setChanging] = useState<{ id: string; to: Kind } | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [rotating, setRotating] = useState(false)
+  const [resetting, setResetting] = useState<string | null>(null)
   const change = active.find(m => m.id === changing?.id && !isKind(m, changing.to))
   const remove = active.find(m => m.id === removing)
+  const reset = active.find(m => m.id === resetting)
   const guard = useListGuard(shape, act, { replaces: true })
-  const login = useLoginCode(members, guard.act, locked)
 
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
@@ -70,43 +92,45 @@ export function Members({ state: { members, household, balances }, act, locked, 
       {active.map(m => (
         <article key={m.id} class="card" aria-label={m.name}>
           <h3><bdi>{m.name}</bdi></h3>
-          {m.isOwner
-            ? <p class="quiet">הורה · החשבון שפתח את הבית</p>
-            : <>
-              <div class="switch" role="group" aria-label={`התפקיד של ${m.name}`}>
-                {MEMBER_KINDS.map(k => (
-                  <Button key={k.label} variant="plain" aria-pressed={isKind(m, k)} onClick={() => {
-                    if (isKind(m, k)) return
-                    // Moving between child and parent changes much more than a word, so it asks.
-                    if (k.role === m.role) void setKind(guard.act, m, k)
-                    else setChanging({ id: m.id, to: k })
-                  }}>{k.label}</Button>
-                ))}
-              </div>
-              <div class="actions compact">
-                <Button variant="plain" onClick={() => { void login.issue(m) }}>קוד כניסה</Button>
-                <Button variant="plain" onClick={() => setRemoving(m.id)}>להסיר</Button>
-              </div>
-            </>}
+          {m.isOwner && <p class="quiet">הורה · החשבון שפתח את הבית</p>}
+          {!m.isOwner && !me.isOwner && <p class="quiet">{MEMBER_KINDS.find(k => isKind(m, k))?.label}</p>}
+          <p><Username of={m} /></p>
+          {me.isOwner && !m.isOwner && (
+            <div class="switch" role="group" aria-label={`התפקיד של ${m.name}`}>
+              {MEMBER_KINDS.map(k => (
+                <Button key={k.label} variant="plain" aria-pressed={isKind(m, k)} onClick={() => {
+                  if (isKind(m, k)) return
+                  // Moving between child and parent changes much more than a word, so it asks.
+                  if (k.role === m.role) void setKind(guard.act, m, k)
+                  else setChanging({ id: m.id, to: k })
+                }}>{k.label}</Button>
+              ))}
+            </div>
+          )}
+          <div class="actions compact">
+            <Button variant="plain" onClick={() => setResetting(m.id)}>סיסמה חדשה</Button>
+            {me.isOwner && !m.isOwner && <Button variant="plain" onClick={() => setRemoving(m.id)}>להסיר</Button>}
+          </div>
         </article>
       ))}
       </div>
 
-      <div class="card wide">
-        <h3>קוד הצטרפות</h3>
-        <ShareJoinCode code={household.joinCode!} />
-        <button type="button" class="link" onClick={() => setRotating(true)}>להחליף קוד</button>
-      </div>
+      {me.isOwner && (
+        <div class="card wide">
+          <h3>קוד הצטרפות</h3>
+          <ShareJoinCode code={household.joinCode!} />
+          <button type="button" class="link" onClick={() => setRotating(true)}>להחליף קוד</button>
+        </div>
+      )}
 
       {removed.length > 0 && (
         <details>
           <summary>הוסרו מהבית (<bdi>{removed.length}</bdi>)</summary>
-          <p class="quiet">המטבעות וההיסטוריה שמורים. כדי להחזיר, מוציאים קוד כניסה ומקלידים אותו בטלפון שחוזר לבית.</p>
+          <p class="quiet">המטבעות וההיסטוריה שמורים. כדי לחזור, נכנסים עם אותו שם משתמש, מצטרפים שוב עם קוד ההצטרפות, ומחכים לאישור שלכם.</p>
           <ul class="rows">
             {removed.map(m => (
               <li key={m.id}>
-                <span class="grow"><bdi>{m.name}</bdi><small>{MEMBER_KINDS.find(k => isKind(m, k))?.label}</small></span>
-                <Button variant="plain" aria-label={`קוד כניסה: ${m.name}`} onClick={() => { void login.issue(m) }}>קוד כניסה</Button>
+                <span class="grow"><bdi>{m.name}</bdi><small>{MEMBER_KINDS.find(k => isKind(m, k))?.label} · <Username of={m} /></small></span>
               </li>
             ))}
           </ul>
@@ -127,7 +151,7 @@ export function Members({ state: { members, household, balances }, act, locked, 
           {remove.role === 'child' && (
             <p>המטבעות לא נמחקים: <span class="nowrap"><bdi>{balances.personal[remove.id] ?? 0}</bdi> <CoinIcon kind="coin" /></span> נשמרים, וגם ההיסטוריה.</p>
           )}
-          <p>אפשר להחזיר בכל זמן: בתחתית ״בני הבית״, תחת ״הוסרו מהבית״, מוציאים קוד כניסה.</p>
+          <p>אפשר לחזור בכל זמן: נכנסים עם אותו שם משתמש, ומצטרפים שוב עם קוד ההצטרפות.</p>
         </>}
       </ConfirmDialog>
 
@@ -136,7 +160,9 @@ export function Members({ state: { members, household, balances }, act, locked, 
         <p>הקוד הישן יפסיק לעבוד. זה לא משפיע על מי שכבר בבית.</p>
       </ConfirmDialog>
 
-      {login.dialog}
+      <Dialog open={reset !== undefined && !locked} title="סיסמה חדשה" onClose={unlessLocked(() => setResetting(null))}>
+        {reset && <NewPassword key={reset.id} of={reset} mine={reset.id === me.id} act={act} onClose={() => setResetting(null)} />}
+      </Dialog>
     </Section>
   )
 }

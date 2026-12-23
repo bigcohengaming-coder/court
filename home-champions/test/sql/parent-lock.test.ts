@@ -51,7 +51,7 @@ test('every owner control needs the parent area open', async () => {
     ['set_member_role', { p_member_id, p_role: 'parent' }],
     ['remove_member', { p_member_id }],
     ['rotate_join_code', {}],
-    ['create_login_code', { p_member_id }],
+    ['check_password_reset', { p_member_id }],
     ['change_pin', { p_new_pin: '9999' }]
   ] as const)
     await expect(owner.rpc(fn, args), fn).rejects.toThrow('PARENT_LOCKED')
@@ -113,15 +113,6 @@ test('removing a parent ends their session', async () => {
   const { owner, parent2 } = await makeHome(db, [], true)
   await owner.rpc('remove_member', { p_member_id: parent2.memberId })
   expect(await sessions()).toEqual([owner.id])
-})
-
-test('moving a parent to another phone ends the old session', async () => {
-  const { owner, parent2 } = await makeHome(db, [], true)
-  const p_code = await owner.rpc('create_login_code', { p_member_id: parent2.memberId })
-  const phone = db.asUser()
-  await phone.rpc('redeem_login_code', { p_code })
-  expect(await sessions()).toEqual([owner.id])
-  await expect(rename(phone)).rejects.toThrow('PARENT_LOCKED')
 })
 
 test('a new PIN replaces the old one and locks out the other parent', async () => {

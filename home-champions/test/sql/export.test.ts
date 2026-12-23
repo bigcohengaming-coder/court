@@ -7,7 +7,7 @@ afterEach(() => db.close())
 
 test('the backup holds the home and its history, and no secrets', async () => {
   const { owner, kids, join_code } = await makeHome(db, ['נועה', 'איתי', 'מיה'])
-  const [noa, itay, mia] = kids
+  const [noa, , mia] = kids
   const chore = await owner.rpc('save_chore', { p: {
     name: 'קיפול כביסה', icon: '🧺', category: 'כביסה', personalValue: 10, groupValue: 500, recurrence: 'once' } })
   const [{ id: task }] = await db.sql('select id from public.tasks where chore_id = $1', [chore])
@@ -21,7 +21,6 @@ test('the backup holds the home and its history, and no secrets', async () => {
   await db.sql(`insert into public.titles (household_id, week_start, member_id)
     select household_id, '2026-01-04', id from public.members where id = $1`, [noa.memberId])
   await noa.rpc('save_push_subscription', { p: { endpoint: 'https://push.example/secret-endpoint', p256dh: 'k', auth: 'a' } })
-  await owner.rpc('create_login_code', { p_member_id: itay.memberId })
   // Another home, with something of every kind, none of which may get in.
   const other = await makeHome(db, ['דן'])
   await fill(other.owner, other.kids[0])

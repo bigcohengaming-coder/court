@@ -266,7 +266,7 @@ test('a parent sees the screens with nothing to claim, buy or vote on', async ({
   await expect(region(page, 'המטלות שלי')).toHaveCount(0)
   await expect(region(page, 'מה קורה עכשיו')).toContainText('איתי')
   await expect(region(page, 'פנויות בלוח').getByRole('article').first()).toBeVisible()
-  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+  await expect(page.getByRole('main').getByRole('button')).toHaveText(['התנתקות'])
   await page.getByRole('link', { name: 'היכל הפרסים' }).click()
   await expect(region(page, 'הצבעה משפחתית')).toBeVisible()
   await expect(card(page, 'משקה ריבר')).toBeVisible()

@@ -27,7 +27,7 @@ export type Member = {
   id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean
   /** A child's; null for a parent. */
   gender: Gender | null
-  /** Sent to parents only; null for someone from before there were usernames. */
+  /** Sent to parents only. */
   username?: string | null
 }
 

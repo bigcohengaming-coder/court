@@ -64,38 +64,20 @@ test('someone already in a home cannot join or open another', async () => {
   await expect(owner.rpc('create_household', { p_name: 'א', p_owner_name: 'ב', p_pin: '1234', p_username: 'mom' })).rejects.toThrow('BAD_STATE')
 })
 
-test('bad join codes are limited', async () => {
+test('bad join codes are limited, for an hour', async () => {
   const { join_code } = await makeHome(db, [])
   const u = await db.member()
   for (let i = 0; i < 10; i++)
     expect(await u.rpc('join_household', { p_code: 'AAAAAAAA', p_name: 'x' })).toEqual({ ok: false, reason: 'BAD_CODE' })
   expect(await u.rpc('join_household', { p_code: join_code, p_name: 'x' })).toEqual({ ok: false, reason: 'TOO_MANY' })
-})
-
-test('login code moves a member to a new user, once', async () => {
-  const { owner, kids } = await makeHome(db, ['נועה'])
-  const code = await owner.rpc('create_login_code', { p_member_id: kids[0].memberId })
-  const phone = db.asUser()
-  expect(await phone.rpc('redeem_login_code', { p_code: code })).toEqual({ ok: true })
-  expect((await phone.rpc('get_state')).me.id).toBe(kids[0].memberId)
-  expect(await kids[0].rpc('get_state')).toMatchObject({ me: null })
-  expect(await db.asUser().rpc('redeem_login_code', { p_code: code })).toEqual({ ok: false, reason: 'BAD_CODE' })
-})
-
-test('login code expires after an hour', async () => {
-  const { owner, kids } = await makeHome(db, ['נועה'])
-  const code = await owner.rpc('create_login_code', { p_member_id: kids[0].memberId })
-  const [{ mins }] = await db.sql(`select round(extract(epoch from expires_at-now())/60)::int mins from public.login_codes`)
-  expect(mins).toBe(60)
-  await db.sql(`update public.login_codes set expires_at = now() - interval '1 second'`)
-  expect(await db.asUser().rpc('redeem_login_code', { p_code: code })).toEqual({ ok: false, reason: 'BAD_CODE' })
+  await db.sql(`update public.code_attempts set at = now() - interval '61 minutes'`)
+  expect(await u.rpc('join_household', { p_code: join_code, p_name: 'x' })).toEqual({ ok: true })
 })
 
 test('households are isolated', async () => {
   const a = await makeHome(db, ['נועה'])
   const b = await makeHome(db, ['דן'])
   await expect(a.owner.rpc('remove_member', { p_member_id: b.kids[0].memberId })).rejects.toThrow('NOT_ALLOWED')
-  await expect(a.owner.rpc('create_login_code', { p_member_id: b.kids[0].memberId })).rejects.toThrow('NOT_ALLOWED')
   expect((await a.owner.rpc('get_state')).members.map((m: any) => m.name).sort()).toEqual(['אמא', 'נועה'].sort())
 })
 
@@ -140,15 +122,9 @@ test('the owner changes a role', async () => {
   await expect(owner.rpc('set_member_role', { p_member_id: kids[0].memberId, p_role: null })).rejects.toThrow('BAD_INPUT')
 })
 
-test('join and login codes share one attempt limit', async () => {
-  const u = await db.member()
-  for (let i = 0; i < 5; i++) {
-    await u.rpc('join_household', { p_code: 'AAAAAAAA', p_name: 'x' })
-    await u.rpc('redeem_login_code', { p_code: 'AAAAAAAA' })
-  }
-  expect(await u.rpc('redeem_login_code', { p_code: 'AAAAAAAA' })).toEqual({ ok: false, reason: 'TOO_MANY' })
-  await db.sql(`update public.code_attempts set at = now() - interval '61 minutes'`)
-  expect(await u.rpc('redeem_login_code', { p_code: 'AAAAAAAA' })).toEqual({ ok: false, reason: 'BAD_CODE' })
+test('login codes are gone', async () => {
+  expect(await db.sql(`select proname from pg_proc where proname in ('create_login_code', 'redeem_login_code', 'hash_code')`)).toEqual([])
+  expect(await db.sql(`select to_regclass('public.login_codes') as t`)).toEqual([{ t: null }])
 })
 
 test('the owner hears of a request and the person hears of the approval', async () => {

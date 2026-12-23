@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { makeHome, signIn, type Person } from './home.ts'
+import { enter, leave, makeHome, PASSWORD, signIn, type Person } from './home.ts'
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
@@ -338,19 +338,126 @@ test('an empty home offers examples, added one tap at a time', async ({ page, re
   await expect(page.getByRole('button', { name: /^להוסיף:/ })).toHaveCount(0)
 })
 
-test('only the owner sees member management', async ({ page, request }) => {
+test('another parent sees who is in the home, and manages only passwords', async ({ page, request }) => {
   const home = await makeHome(request)
-  await home.owner.rpc('set_member_role', { p_member_id: home.kids[2].memberId, p_role: 'parent' })
-  const other = home.kids[2]
-  await other.rpc('parent_unlock', { p_pin: '1234' })
+  const dad = await home.admit(await home.member('dad'), 'אבא', 'parent')
+  await dad.rpc('parent_unlock', { p_pin: '1234' })
+  await home.owner.rpc('remove_member', { p_member_id: home.kids[2].memberId })
   await ask(home, 'תמר')
-  await open(page, other)
-  await expect(region(page, 'הגדרות')).toBeVisible()
-  await expect(region(page, 'בני הבית')).toHaveCount(0)
+  await open(page, dad)
+  const members = region(page, 'בני הבית')
+  await expect(members.getByRole('article')).toHaveCount(4)
+  await expect(card(page, 'אמא')).toContainText('mom')
+  await expect(card(page, 'אבא')).toContainText('dad')
+  await expect(card(page, 'נועה')).toContainText('ילדה')
+  // One button on each, and nothing under the list.
+  await expect(members.getByRole('button')).toHaveText(Array(4).fill('סיסמה חדשה'))
+  await expect(members.getByTestId('join-code')).toHaveCount(0)
+  await expect(members.getByText('הוסרו מהבית')).toHaveCount(0)
   await expect(card(page, 'בקשת הצטרפות: תמר')).toHaveCount(0)
 })
 
-test('members: gender, role, login code, removal and the join code', async ({ page, request }) => {
+const NEW = 'other-password-1'
+
+/** On a phone where nobody is signed in. */
+async function tryToEnter(page: Page, username: string, password: string) {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await enter(page, username, password)
+}
+
+test('any parent sets a new password, and only it works from then on', async ({ page, request, browser }) => {
+  const home = await makeHome(request, [])
+  await home.admit(await home.member('noa', PASSWORD), 'נועה')
+  const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
+  await dad.rpc('parent_unlock', { p_pin: '1234' })
+  await open(page, dad)
+  await page.waitForTimeout(700)
+  await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await expect(dialog(page)).toContainText('שם המשתמש: noa')
+  await expect(dialog(page)).toContainText('למסור')
+  const password = dialog(page).getByLabel('סיסמה')
+  await expect(password).toHaveAttribute('autocomplete', 'new-password')
+  const save = dialog(page).getByRole('button', { name: 'להחליף סיסמה' })
+  await password.fill('short')
+  await save.click()
+  await expect(password).toHaveAccessibleDescription(/לפחות 8 תווים\.$/)
+  await password.fill(NEW)
+  await dialog(page).getByRole('button', { name: 'להציג את הסיסמה' }).click()
+  await save.click()
+  await expect(dialog(page).getByRole('status').filter({ hasText: 'הסיסמה הוחלפה' })).toBeVisible()
+  // It is not kept on the screen, nor for the next time.
+  await expect(dialog(page).getByLabel('סיסמה')).toHaveCount(0)
+  await dialog(page).getByRole('button', { name: 'סגירה' }).click()
+  await expect(dialog(page)).toBeHidden()
+  await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await expect(password).toHaveValue('')
+
+  const phone = await (await browser.newContext()).newPage()
+  await phone.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }) })
+  await tryToEnter(phone, 'noa', PASSWORD)
+  await expect(phone.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
+  await enter(phone, 'noa', NEW)
+  await expect(phone.getByRole('heading', { name: /שלום/ })).toContainText('נועה')
+  await phone.context().close()
+})
+
+test('a parent sets a new password for themselves, and stays signed in', async ({ page, request }) => {
+  const home = await makeHome(request, [])
+  const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
+  await dad.rpc('parent_unlock', { p_pin: '1234' })
+  await open(page, dad)
+  await page.waitForTimeout(700)
+  await card(page, 'אבא').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await expect(dialog(page)).not.toContainText('למסור')
+  await dialog(page).getByLabel('סיסמה').fill(NEW)
+  await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
+  await expect(dialog(page)).toContainText('הסיסמה הוחלפה')
+  await dialog(page).getByRole('button', { name: 'סגירה' }).click()
+  await expect(card(page, 'אבא')).toBeVisible()
+})
+
+test('a new password in a locked area asks for the PIN, and then goes on', async ({ page, request }) => {
+  const home = await makeHome(request, [])
+  await home.admit(await home.member('noa', PASSWORD), 'נועה')
+  await open(page, home.owner)
+  await page.waitForTimeout(700)
+  await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await dialog(page).getByLabel('סיסמה').fill(NEW)
+  await expire(home)
+  await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
+  await expect(page.getByText('אזור ההורים ננעל. צריך להזין שוב את הקוד.').first()).toBeVisible()
+  await expect(pinField(page)).toBeVisible()
+  await expect(dialog(page)).toBeHidden()
+  await unlock(page)
+  await expect(dialog(page).getByLabel('סיסמה')).toHaveValue(NEW)
+  await expect(dialog(page).getByRole('alert')).toHaveCount(0)
+  await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
+  await expect(dialog(page)).toContainText('הסיסמה הוחלפה')
+})
+
+for (const role of ['child', 'parent'] as const) {
+  test(`a ${role} signs out from the board, after a question`, async ({ page, request }) => {
+    const home = await makeHome(request, [])
+    await home.admit(await home.member('noa', PASSWORD), 'נועה', role)
+    await page.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }) })
+    await tryToEnter(page, 'noa', PASSWORD)
+    const mine = region(page, 'המשתמש שלי')
+    await expect(mine).toContainText('noa')
+    await mine.getByRole('button', { name: 'התנתקות' }).click()
+    await expect(dialog(page)).toContainText('שם המשתמש')
+    await expect(dialog(page)).toContainText('הסיסמה')
+    await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+    await expect(dialog(page)).toBeHidden()
+    await expect(mine).toBeVisible()
+    await leave(page)
+    await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
+  })
+}
+
+test('members: gender, role, removal and the join code', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
   const members = region(page, 'בני הבית')
@@ -358,7 +465,7 @@ test('members: gender, role, login code, removal and the join code', async ({ pa
   const member = async (name: string) =>
     (await home.sql('select role, gender, status from public.members where name = $1', [name]))[0]
   await expect(noa.getByRole('button', { name: 'ילדה' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(card(page, 'אמא').getByRole('button')).toHaveCount(0)
+  await expect(card(page, 'אמא').getByRole('button')).toHaveText(['סיסמה חדשה'])
 
   await noa.getByRole('button', { name: 'ילד', exact: true }).click()
   await expect(noa.getByRole('button', { name: 'ילד', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -369,10 +476,6 @@ test('members: gender, role, login code, removal and the join code', async ({ pa
   await dialog(page).getByRole('button', { name: 'לשנות' }).click()
   await expect(noa.getByRole('button', { name: 'הורה' })).toHaveAttribute('aria-pressed', 'true')
   expect(await member('נועה')).toMatchObject({ role: 'parent', gender: null })
-
-  await card(page, 'איתי').getByRole('button', { name: 'קוד כניסה' }).click()
-  await expect(dialog(page).getByTestId('join-code')).toHaveText(/^[A-Z2-9]{8}$/)
-  await dialog(page).getByRole('button', { name: 'סגירה' }).click()
 
   await card(page, 'מיה').getByRole('button', { name: 'להסיר' }).click()
   await dialog(page).getByRole('button', { name: 'להסיר' }).click()
@@ -474,6 +577,7 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
   await ask(home, 'ק'.repeat(30))
   const claimed = await home.addTask({ ...long, name: 'אצל ילדה' })
   await a.rpc('claim_task', { p_task_id: claimed })
+  await home.sql('update public.accounts set username = $1 where user_id = $2', ['w'.repeat(20), a.userId])
   // Someone who was removed, and asks to join under the same name.
   const longest = 'שושנה-אביגיל בת-ציון הגדולה'
   await home.sql('update public.members set name = $1 where id = $2', [longest, home.kids[2].memberId])
@@ -513,6 +617,9 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
     await dialog(page).getByRole('button', { name: 'חזרה' }).click()
   }
   await region(page, 'פרסים').getByRole('button', { name: 'פרס חדש' }).click()
+  expect(await faults()).toEqual(fine)
+  await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  await card(page, 'אביגיל-שושנה בת-ציון').getByRole('button', { name: 'סיסמה חדשה' }).click()
   expect(await faults()).toEqual(fine)
 })
 

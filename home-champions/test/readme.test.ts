@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { freshDb, makeHome, type Db } from './db'
 
-const readme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8')
+const read = (file: string) => readFileSync(join(import.meta.dirname, '..', file), 'utf8')
+const readme = read('README.md')
 const snippets = [...readme.matchAll(/```sql\n([\s\S]*?)```/g)].map(m => m[1])
 const forTable = (table: string) => {
   const found = snippets.filter(s => s.includes(table))
@@ -23,13 +24,39 @@ afterEach(() => db.close())
 
 test('every snippet is one of the two that are tested here', () => { expect(snippets).toHaveLength(2) })
 
-test('the password snippet changes that account\'s password only', async () => {
-  await db.sql('alter table auth.users add column email text, add column encrypted_password text')
-  await db.sql(`insert into auth.users values (gen_random_uuid(), 'mom@example.com', 'old'), (gen_random_uuid(), 'other@example.com', 'old')`)
-  await db.sql(fill(forTable('auth.users'), 'new-password', 'mom@example.com'))
-  const rows = await db.sql(`select email, encrypted_password = extensions.crypt('new-password', encrypted_password) as fits
-    from auth.users where encrypted_password <> 'old'`)
-  expect(rows).toEqual([{ email: 'mom@example.com', fits: true }])
+/** Two members with passwords, as Supabase keeps them. */
+async function passwords() {
+  await db.sql('alter table auth.users add column encrypted_password text')
+  for (const username of ['mom', 'אבא']) await db.member(username)
+  await db.sql(`update auth.users set encrypted_password = 'old'`)
+  return () => db.sql(`select a.username, u.encrypted_password = extensions.crypt('new-password', u.encrypted_password) as fits
+    from auth.users u join public.accounts a on a.user_id = u.id where u.encrypted_password <> 'old'`)
+}
+
+test.each([['mom', 'mom'], [' Mom ', 'mom'], ['אבא', 'אבא']])(
+  'the password snippet, for ״%s״, changes the password of that user only', async (typed, username) => {
+    const changed = await passwords()
+    expect(await db.sql(fill(forTable('auth.users'), typed, 'new-password'))).toEqual([{ username }])
+    expect(await changed()).toEqual([{ username, fits: true }])
+  })
+
+test('the password snippet changes nothing for an unknown username or a short password', async () => {
+  const changed = await passwords()
+  expect(await db.sql(fill(forTable('auth.users'), 'dad', 'new-password'))).toEqual([])
+  expect(await db.sql(fill(forTable('auth.users'), 'mom', '1234567'))).toEqual([])
+  expect(await changed()).toEqual([])
+})
+
+test('the guide names only what the app still has', () => {
+  for (const gone of ['קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
+  const app = ['Welcome', 'Enter', 'Email', 'Account'].map(f => read(`src/screens/${f}.tsx`)).join() +
+    read('src/parents/Members.tsx') + read('src/ui.tsx')
+  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'להמשיך',
+    'לפתוח את הבית', 'בדקו את המייל', 'אישרתי, להמשיך', 'לשלוח שוב את המייל', 'לשתף את הקוד', 'להצטרף שוב', 'המשתמש שלי',
+    'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית']) {
+    expect(readme, name).toContain(name)
+    expect(app, name).toContain(name)
+  }
 })
 
 test('the PIN snippet sets a new PIN and clears the block', async () => {

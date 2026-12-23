@@ -22,13 +22,16 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     if (!res.ok()) throw new Error(`${path}: ${body.message}`)
     return body
   }
-  const person = (): Person => {
-    const userId = randomUUID()
+  const person = (userId: string = randomUUID()): Person => {
     return { userId, memberId: '', rpc: (name, args = {}) => post(`/rpc/${name}`, args, { 'x-dev-user': userId }) }
   }
   const sql = <T = any>(text: string, params: unknown[] = []): Promise<T[]> => post('/test/sql', { sql: text, params })
-  /** Someone with a username, which joining takes. */
-  const member = async (username = `user-${randomUUID().slice(0, 13)}`) => {
+  /** Someone with a username, which joining takes. With a password they can also sign in. */
+  const member = async (username = `user-${randomUUID().slice(0, 13)}`, password?: string) => {
+    if (password) {
+      await post('/functions/v1/account', { action: 'create', username, password })
+      return person((await sql('select user_id from public.accounts where username = $1', [username]))[0].user_id)
+    }
     const who = person()
     await sql('insert into auth.users (id) values ($1)', [who.userId])
     await sql('insert into public.accounts (user_id, username) values ($1, $2)', [who.userId, username])
@@ -41,14 +44,16 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
   await owner.rpc('parent_unlock', { p_pin: '1234' })
   owner.memberId = (await owner.rpc('get_state')).me.id
 
-  const kids: Person[] = []
-  for (const name of children) {
-    const kid = await member()
-    await kid.rpc('join_household', { p_code: join_code, p_name: name })
-    kid.memberId = (await sql('select id from public.members where user_id = $1', [kid.userId]))[0].id
-    await owner.rpc('decide_member', { p_member_id: kid.memberId, p_approve: true, p_role: 'child', p_gender: GIRLS.includes(name) ? 'female' : 'male' })
-    kids.push(kid)
+  /** Lets someone into the home. */
+  async function admit(who: Person, name: string, role: 'child' | 'parent' = 'child') {
+    await who.rpc('join_household', { p_code: join_code, p_name: name })
+    who.memberId = (await sql('select id from public.members where user_id = $1', [who.userId]))[0].id
+    await owner.rpc('decide_member', { p_member_id: who.memberId, p_approve: true, p_role: role,
+      p_gender: role === 'parent' ? null : GIRLS.includes(name) ? 'female' : 'male' })
+    return who
   }
+  const kids: Person[] = []
+  for (const name of children) kids.push(await admit(await member(), name))
 
   /** Puts a one-off task on the board and returns its id. */
   async function addTask({ name, icon = '🧺', category = 'כביסה', personalValue = 10, groupValue = 5, buyoutPrice }: Chore) {
@@ -67,7 +72,7 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     select household_id, $2, $3, $1, 'earn', app.week_of(now()) from public.members where id = $4`,
     [amount, kid ? 'personal' : 'group', kid?.memberId ?? null, owner.memberId])
 
-  return { owner, kids, member, sql, addTask, addPrize, give }
+  return { owner, kids, member, admit, joinCode: join_code as string, sql, addTask, addPrize, give }
 }
 
 /** Makes the context that person's phone. */
@@ -92,6 +97,12 @@ export async function newUser(page: Page, { name = 'נועה', username = 'noa',
   await page.getByLabel('שם משתמש').fill(username)
   await page.getByLabel('סיסמה').fill(password)
   await page.getByRole('button', { name: 'להמשיך' }).click()
+}
+
+/** Signs out from the board, which every member has. */
+export async function leave(page: Page) {
+  await page.getByRole('button', { name: 'התנתקות' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'להתנתק' }).click()
 }
 
 export async function enter(page: Page, login: string, password = PASSWORD) {

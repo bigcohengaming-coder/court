@@ -252,6 +252,33 @@ begin
   perform app.touch(owner.household_id);
 end $$;
 
+---------------------------------------------------------------------------- login codes, which end here
+
+-- Whoever changes phones signs in, and whoever was removed joins again.
+drop function public.create_login_code(uuid), public.redeem_login_code(text), app.hash_code(text);
+
+-- As in 001, without the login codes.
+create or replace function public.remove_member(p_member_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  owner public.members := app.require_owner();
+  target public.members := app.lock_member(owner.household_id, p_member_id);
+begin
+  if target.id = owner.id then
+    raise exception 'NOT_ALLOWED';
+  end if;
+  if target.status not in ('pending', 'active') then
+    raise exception 'BAD_STATE';
+  end if;
+
+  -- The row stays, so that history keeps its names.
+  update public.members set status = 'removed' where id = target.id;
+  delete from public.push_subscriptions where member_id = target.id;
+  perform app.touch(owner.household_id);
+end $$;
+
+drop table public.login_codes;
+
 ---------------------------------------------------------------------------- a new password
 
 -- Whether the caller may set a new password for that member, and for which user.

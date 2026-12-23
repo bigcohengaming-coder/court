@@ -1,6 +1,7 @@
 // Everything before a home: which step to show, by who is signed in and what became of them.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
+import { signOut as leave } from '../push'
 import type { OutsideState } from '../types'
 import { Button, EmptyState } from '../ui'
 import { Choose, CreateUser, Join, Open, SignIn, type NewUser, type Sent } from './Enter'
@@ -146,7 +147,7 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
     }
   }
   const signOut = async () => {
-    await api.signOut()
+    await leave()
     setSent(false)
     start()
   }

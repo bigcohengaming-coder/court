@@ -36,9 +36,15 @@ test('removing keeps the coins, and the child is told how to come back', async (
   await card(page, 'נועה').getByRole('button', { name: 'להסיר' }).click()
   await expect(dialog(page)).toContainText('45 🪙')
   await expect(dialog(page)).toContainText('המטבעות לא נמחקים')
-  await expect(dialog(page)).toContainText('״הוסרו מהבית״')
+  await expect(dialog(page)).toContainText('קוד ההצטרפות')
   await dialog(page).getByRole('button', { name: 'להסיר' }).click()
   await expect(card(page, 'נועה')).toHaveCount(0)
+  const gone = region(page, 'בני הבית').locator('details')
+  await gone.getByText('הוסרו מהבית (1)').click()
+  await expect(gone).toContainText('קוד ההצטרפות')
+  // The username, which the way back starts with.
+  await expect(gone.getByRole('listitem')).toContainText('user-')
+  await expect(gone.getByRole('button')).toHaveCount(0)
 
   const phone = await phoneOf(browser, noa)
   await phone.goto('/')

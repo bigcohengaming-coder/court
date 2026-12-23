@@ -542,6 +542,20 @@ test('a password can be shown, and hidden again', async ({ page }) => {
   await expect(button(page, 'להציג את הסיסמה')).toHaveCount(0)
 })
 
+test('sending the form hides a password that was shown', async ({ page }) => {
+  await page.goto('/')
+  await button(page, 'כבר יש לי משתמש').click()
+  await page.getByLabel('שם משתמש או אימייל').fill('noa')
+  const password = page.getByLabel('סיסמה')
+  await password.fill('password-123')
+  await button(page, 'להציג את הסיסמה').click()
+  await expect(password).toHaveAttribute('type', 'text')
+  await button(page, 'כניסה').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(password).toHaveAttribute('type', 'password')
+  await expect(password).toHaveValue('password-123')
+})
+
 test('nobody is sent to a login code, or to the old way in for the owner', async ({ page, browser }) => {
   const joinCode = await openHome(page)
   const child = await newPhone(browser)

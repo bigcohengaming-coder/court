@@ -241,13 +241,21 @@ type PasswordFieldProps = {
  * `current-password` for where it is typed to get in. */
 export function PasswordField(props: PasswordFieldProps) {
   const [shown, setShown] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+  // What is on the screen may stay there long after it was sent.
+  useEffect(() => {
+    const { form } = button.current!
+    const hide = () => setShown(false)
+    form?.addEventListener('submit', hide)
+    return () => form?.removeEventListener('submit', hide)
+  }, [])
   // The input's type is a union by `type`, which a choice between two does not fit.
   const input = { label: 'סיסמה', dir: 'ltr', autocapitalize: 'none', spellcheck: false, ...props,
     type: shown ? 'text' : 'password' } as FieldProps
   return (
     <Field {...input} under={
       // The focus stays in the input, and with it the phone's keyboard.
-      <button type="button" class="link show-password" onMouseDown={e => e.preventDefault()} onClick={() => setShown(!shown)}>
+      <button ref={button} type="button" class="link show-password" onMouseDown={e => e.preventDefault()} onClick={() => setShown(!shown)}>
         {shown ? 'להסתיר את הסיסמה' : 'להציג את הסיסמה'}
       </button>
     } />

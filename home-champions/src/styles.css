@@ -221,6 +221,8 @@ h3 { font-size: 1.15rem; margin: 0; min-width: 0; }
 .actions > .button { flex: 1 1 8rem; padding-inline: 12px; }
 .actions.stack > .button { flex: none; }
 .nowrap { white-space: nowrap; }
+/* One long word, perhaps. */
+.username { overflow-wrap: anywhere; }
 .rows + .quiet { margin-block-start: 12px; }
 .card > .link { display: block; margin-inline: auto; }
 .status { font-weight: 600; margin-block: 8px; }

@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
 import { usePush } from '../push'
+import { Account } from './Account'
 import { PushCard, pushCard, PushSetting } from './Notifications'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
 import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
@@ -149,6 +150,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
       )}
 
       <PushSetting push={push} vapidKey={vapidKey} />
+      <Account username={state.username} />
 
       <ConfirmDialog open={buyout !== undefined} title="שההורה יעשה את זה?" confirm="לבקש מההורים"
         onClose={() => setBuying(null)} onConfirm={() => act('request_buyout', { p_task_id: buyout!.id })}>
