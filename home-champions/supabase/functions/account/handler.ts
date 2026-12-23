@@ -46,7 +46,7 @@ const refusalOf = (e: unknown) => {
 
 /** What Supabase says of some users only. */
 const CLOSED = ['user_banned', 'email_not_confirmed']
-/** How long after the request a failed sign-in is answered: longer than one normally takes. */
+/** The least that a failed sign-in takes, which is more than Supabase normally needs. */
 const FAILED_SIGN_IN_MS = 1000
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -79,7 +79,7 @@ async function hash(text: string) {
 }
 
 type Body = { username: string; password: string; memberId: string }
-type Call = { body: Body; headers: Headers; deps: Deps; salt: string; started: number }
+type Call = { body: Body; headers: Headers; deps: Deps; salt: string }
 
 const OK = { ok: true }
 
@@ -124,7 +124,9 @@ async function create(call: Call) {
 /** Nothing here may tell a username that nobody has from a wrong password: not the answer, and not
  * how long it takes, since Supabase is quicker with an address that it does not know. */
 async function signIn(call: Call) {
-  const { deps: { now, sleep }, started } = call
+  const { deps: { now, sleep } } = call
+  // Not from when the request came: whoever sends its body slowly would have used up the wait.
+  const started = now()
   try {
     return await trySignIn(call)
   } catch (e) {
@@ -179,7 +181,6 @@ const answer = (status: number, body: object) => Response.json(body, { status, h
 
 /** `salt` keeps the stored address hashes from being guessed back. */
 export async function serve(request: Request, deps: Deps, salt: string): Promise<Response> {
-  const started = deps.now()
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: HEADERS })
   if (request.method !== 'POST') return answer(405, { error: 'BAD_INPUT' })
 
@@ -187,7 +188,7 @@ export async function serve(request: Request, deps: Deps, salt: string): Promise
   const action = ACTIONS.get(body?.action)
   if (!action?.needs.every(name => typeof body[name] === 'string')) return answer(400, { error: 'BAD_INPUT' })
   try {
-    return answer(200, await action.run({ body, headers: request.headers, deps, salt, started }))
+    return answer(200, await action.run({ body, headers: request.headers, deps, salt }))
   } catch (e) {
     const error = refusalOf(e)
     if (error) return answer(error === 'BAD_INPUT' ? 400 : 200, { error })

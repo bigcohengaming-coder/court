@@ -34,7 +34,9 @@ Deno.serve(request => {
     deleteUser: async id => dataOf(await service.auth.admin.deleteUser(id)),
     async emailOf(id) {
       const answer = await service.auth.admin.getUserById(id)
-      return answer.error?.code === 'user_not_found' ? null : dataOf(answer).user?.email ?? null
+      const { error } = answer
+      if (error?.code === 'user_not_found' || error?.status === 404) return null
+      return dataOf(answer).user?.email ?? null
     },
     signIn: async (email, password) =>
       dataOf(await clientFor(publishableKey(env)).auth.signInWithPassword({ email, password })).session!,

@@ -211,6 +211,16 @@ test('an account that is closed reads as a wrong password too', async () => {
     expect(await ask(setup({ breaks: { signIn: refusal(code) } }), { ...signIn, username: 'noa' })).toEqual(said('invalid_credentials'))
 })
 
+test('sending the request slowly does not use up the wait', async () => {
+  for (const username of ['noa', 'nobody']) {
+    const t = setup()
+    const body = { ...signIn, username, password: 'wrong-password' }
+    const slow = Object.assign(post(body), { json: async () => { await t.deps.sleep(1500); return body } })
+    expect(await (await serve(slow, t.deps, 'salt')).json()).toEqual({ error: 'invalid_credentials' })
+    expect(t.took()).toBe(1500 + 1000)
+  }
+})
+
 test('every other failed sign-in takes as long, and one that works does not wait', async () => {
   for (const [options, body] of [[{ busy: 'begin_sign_in_from' }, {}], [{ allowed: false }, {}], [{}, { username: '!' }], [{}, { password: '' }]] as [object, object][]) {
     const t = setup(options)
