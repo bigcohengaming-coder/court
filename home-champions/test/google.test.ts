@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 const HOME = 'https://home.example'
 let server: Server
@@ -14,6 +14,8 @@ let holding = ''
 let held: (() => void)[] = []
 /** The challenges of the trips under way. Supabase gives each its own code; here that is its number. */
 let challenges: string[] = []
+/** The username of whoever asks for their state. Null before there is an account. */
+let has: string | null = null
 
 const phone = new Map<string, string>()
 /** Where the page has gone. */
@@ -51,7 +53,7 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
     if (path === '/auth/v1/logout') return res.writeHead(204).end()
     if (path === '/functions/v1/account') return json(200, { access_token: token('dan'), refresh_token: 'refresh-dan' })
     if (path === '/auth/v1/user') return json(200, session(req.method === 'GET' ? 'dan' : 'noa').user)
-    json(200, path.endsWith('/get_state') ? { me: null, username: 'Noa', name: 'נועה' } : { ok: true })
+    json(200, path.endsWith('/get_state') ? { me: null, username: has, name: has } : { ok: true })
   }
   if (path === holding) held.push(reply)
   else reply()
@@ -94,7 +96,7 @@ async function toGoogle(from = '/') {
 }
 
 beforeEach(async () => {
-  requests = []; trouble = {}; holding = ''; held = []; challenges = []; gone = []
+  requests = []; trouble = {}; holding = ''; held = []; challenges = []; gone = []; has = null
   phone.clear()
   server = createServer(answer)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -151,7 +153,7 @@ test('coming back signs in, once, with the address as it was', async () => {
   expect(await back.api.userId()).toBe('noa')
   expect(await back.api.googleReturn()).toBe('ok')
   expect(await back.api.googleReturn()).toBeNull()
-  expect(await back.api.account()).toEqual({ email: 'noa@example.com', name: 'נועה כהן' })
+  expect(await back.api.account()).toEqual({ id: 'noa', email: 'noa@example.com', name: 'נועה כהן' })
   expect(storedUser()).toBe('noa')
   // Nothing is left of the trip.
   expect([...phone.keys()].filter(k => k !== 'hc.auth')).toEqual([])
@@ -210,6 +212,30 @@ test('a server that never answers has failed after a while', async () => {
   expect(await outcome).toBe('failed')
   expect(await back.api.userId()).toBeNull()
 })
+
+test.each(['nobody', 'an anonymous user', 'dan, who signed in since'])(
+  'an answer that comes after that signs nobody in: the phone stays with %s, and its session is ended', async who => {
+    const before = who === 'an anonymous user' ? 'anonymous' : null
+    if (before) phone.set('hc.auth', JSON.stringify(session(before, [])))
+    const { tab, code } = await toGoogle()
+    holding = '/auth/v1/token'
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const back = await open(`/?code=${code}`, { inTab: tab })
+    const seen: (string | null)[] = []
+    back.api.onAuthChange(id => seen.push(id))
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(await back.api.googleReturn()).toBe('failed')
+    vi.useRealTimers()
+    holding = ''
+    const dan = who.startsWith('dan')
+    if (dan) await back.api.signIn('dan', 'password-123')
+    held.forEach(reply => reply())
+    await vi.waitFor(() => expect(requests.filter(r => r.path === '/auth/v1/logout').map(r => r.token)).toEqual([token('noa')]))
+    expect(storedUser()).toBe(dan ? 'dan' : before)
+    expect(await back.api.userId()).toBe(dan ? 'dan' : before)
+    expect(seen).not.toContain('noa')
+  })
 
 test('an old link, or one that nobody here asked for, does nothing', async () => {
   for (const address of ['/?code=0&join=ABCD2345', `/?join=ABCD2345&${DENIED}`]) {
@@ -294,6 +320,17 @@ test('someone signed in with no account of ours gives way to the one from Google
   expect(storedUser()).toBe('noa')
 })
 
+test('whoever signed in while no answer came is not kept waiting for it', async () => {
+  const { tab, code } = await toGoogle()
+  holding = '/auth/v1/token'
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const back = await open(`/?code=${code}`, { inTab: tab })
+  phone.set('hc.auth', JSON.stringify(session('dan')))
+  await vi.advanceTimersByTimeAsync(16_000)
+  expect(await back.api.googleReturn()).toBeNull()
+  expect(await back.api.userId()).toBe('dan')
+})
+
 // ------------------------------------------------------------------------- the account
 
 test('only someone from Google is one, with the name that Google gave cut to what fits', async () => {
@@ -305,8 +342,10 @@ test('only someone from Google is one, with the name that Google gave cut to wha
   expect(await accountOf(null)).toBeNull()
   expect(await accountOf(session('x', ['email']))).toBeNull()
   expect(await accountOf(session('x', []))).toBeNull()
-  expect(await accountOf(session('x', ['email', 'google'], {}))).toEqual({ email: 'x@example.com', name: '' })
-  expect(await accountOf(session('x', ['google'], { full_name: ` ${'א'.repeat(29)} כהן` }))).toEqual({ email: 'x@example.com', name: 'א'.repeat(29) })
+  expect(await accountOf(session('x', ['email', 'google'], {}))).toEqual({ id: 'x', email: 'x@example.com', name: '' })
+  expect(await accountOf(session('x', ['google'], { full_name: ` ${'א'.repeat(29)} כהן` }))).toMatchObject({ name: 'א'.repeat(29) })
+  // By characters, as the database counts them, and never through the middle of one.
+  expect(await accountOf(session('x', ['google'], { full_name: 'a' + '🦁'.repeat(40) }))).toMatchObject({ name: 'a' + '🦁'.repeat(29) })
   // Offline too, and with a session that has expired.
   expect(await accountOf({ ...session('x'), expires_at: now() - 60 })).toMatchObject({ email: 'x@example.com' })
 })
@@ -317,13 +356,15 @@ async function fromGoogle() {
   requests = []
   return page.api
 }
-const USER = '/auth/v1/user', MAKE = '/rest/v1/rpc/create_account'
-const details = ['Noa', 'נועה', 'password-123'] as const
+const STATE = '/rest/v1/rpc/get_state', USER = '/auth/v1/user', MAKE = '/rest/v1/rpc/create_account'
+/** The first is whom the form was shown for. */
+const details = ['noa', 'Noa', 'נועה', 'password-123'] as const
 
 test('an account is made with the password first, so that there is none without one', async () => {
   const api = await fromGoogle()
   await api.createAccount(...details)
   expect(requests).toMatchObject([
+    { path: STATE, token: token('noa') },
     { path: USER, token: token('noa'), body: { password: 'password-123' } },
     { path: MAKE, token: token('noa'), body: { p_username: 'Noa', p_name: 'נועה' } }])
   // The phone stays signed in, with the session it had.
@@ -341,18 +382,85 @@ test('refusals keep their code, and a weak password takes no username', async ()
 
 test('a lost answer, of either part, and then the same again', async () => {
   const api = await fromGoogle()
-  for (const path of [USER, MAKE]) {
+  for (const path of [STATE, USER, MAKE]) {
     trouble = { [path]: 'lost' }
     await expect(api.createAccount(...details)).rejects.toMatchObject({ code: 'OFFLINE' })
   }
   // The password was set by the first try, which Supabase refuses to do twice.
   trouble = { [USER]: { status: 422, code: 'same_password', message: 'New password should be different from the old password.' } }
   requests = []
-  await api.createAccount(...details)
-  expect(paths()).toEqual([USER, MAKE])
+  // It may be the last answer that was lost, and then the account is there.
+  for (has of [null, 'noa']) await api.createAccount(...details)
+  expect(paths()).toEqual([STATE, USER, MAKE, STATE, USER, MAKE])
 })
 
-test.each([USER, MAKE])('a sign-out in the middle (%s) makes nothing for whoever is next', async path => {
+// The same with either server.
+describe.each(['supabase', 'dev'])('a form that is out of date (%s)', which => {
+  const dev = which === 'dev'
+  const signedIn = (id: string) => dev
+    ? phone.set('hc.devUser', JSON.stringify({ id, user: session(id).user }))
+    : phone.set('hc.auth', JSON.stringify(session(id)))
+  const changes = () => paths().filter(path => path === USER || path.endsWith('/create_account'))
+  beforeEach(() => { if (dev) vi.stubEnv('VITE_DEV_API', import.meta.env.VITE_SUPABASE_URL) })
+
+  test('changes nothing of somebody who has signed in, in another tab', async () => {
+    signedIn('noa')
+    const { api } = await open()
+    const user = (await api.account())!.id
+    signedIn('dan')
+    has = 'dan'
+    await expect(api.createAccount(user, 'Noa', 'נועה', 'password-123')).rejects.toMatchObject({ code: 'BAD_STATE' })
+    expect(paths()).toEqual([])
+  })
+
+  test('nor when they do so while it is being sent', async () => {
+    signedIn('noa')
+    const { api } = await open()
+    holding = dev ? '/rpc/get_state' : STATE
+    const making = api.createAccount(...details).catch(e => e.code)
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    signedIn('dan')
+    held.forEach(reply => reply())
+    expect(await making).toBe('BAD_STATE')
+    expect(changes()).toEqual([])
+  })
+
+  test('leaves the password of an account made on another phone', async () => {
+    signedIn('noa')
+    const { api } = await open()
+    has = 'noa.k'
+    await expect(api.createAccount(...details)).rejects.toMatchObject({ code: 'BAD_STATE' })
+    expect(changes()).toEqual([])
+    // Theirs, typed as anyone may type it.
+    await api.createAccount('noa', ' NOA.K', 'נועה', 'password-123')
+    expect(changes()).toHaveLength(2)
+  })
+})
+
+test('the password is set for the user it was asked for, at whatever moment somebody else takes the phone', async () => {
+  let moment = 0, taken = true
+  // dan is there from one look at the phone, then from the next one, until there are no more looks.
+  while (taken) {
+    moment++
+    taken = false
+    phone.clear()
+    const api = await fromGoogle()
+    const { getItem } = localStorage
+    let looks = 0
+    localStorage.getItem = k => {
+      if (k === 'hc.auth' && ++looks === moment) {
+        taken = true
+        phone.set('hc.auth', JSON.stringify(session('dan')))
+      }
+      return getItem(k)
+    }
+    await api.createAccount(...details).catch(() => {})
+    expect(requests.filter(r => r.path !== STATE).map(r => r.token)).not.toContain(token('dan'))
+  }
+  expect(moment).toBeGreaterThan(3)
+})
+
+test.each([STATE, USER, MAKE])('a sign-out in the middle (%s) makes nothing for whoever is next', async path => {
   const api = await fromGoogle()
   holding = path
   const making = api.createAccount(...details).catch(e => e.code)
@@ -364,7 +472,7 @@ test.each([USER, MAKE])('a sign-out in the middle (%s) makes nothing for whoever
   const signedIn = requests.length
   held.forEach(reply => reply())
   await wait(300)
-  expect(paths().slice(signedIn)).not.toContain(MAKE)
+  for (const path of [USER, MAKE]) expect(paths().slice(signedIn)).not.toContain(path)
   expect(storedUser()).toBe('dan')
 })
 
@@ -377,6 +485,7 @@ test('nobody signed in makes nothing', async () => {
 test('the username is remembered after signing out, as the server has it', async () => {
   const api = await fromGoogle()
   expect(api.lastUsername()).toBeNull()
+  has = 'Noa'
   await api.rpc('get_state')
   await api.signOut()
   expect((await open()).api.lastUsername()).toBe('Noa')

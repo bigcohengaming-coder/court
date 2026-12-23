@@ -1,12 +1,12 @@
 // The steps on the way into a home: a new user, then joining or opening; or signing in.
 // TODO(google): as much of the screens as src/api.ts needs. Still to come: Google's own button, also
 // at signing in, what became of the trip there (api.googleReturn), and api.lastUsername.
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import { codeOf, messageFor } from '../errors'
 import type { GoogleAccount } from '../google'
 import type { State } from '../types'
-import { Button, Field, PasswordField } from '../ui'
+import { Button, Card, Field, PasswordField } from '../ui'
 import {
   CodeField, errorsFor, filled, Form, mistakes, NameField, NewPasswordField, PinFields, UsernameField, type Errors, type Values
 } from './Form'
@@ -28,15 +28,26 @@ export function WithGoogle() {
   )
 }
 
-export function CreateUser({ account, done }: { account: GoogleAccount; done: () => Promise<void> }) {
+type CreateProps = {
+  account: GoogleAccount
+  done: () => Promise<void>
+  /** Called with the username that whoever is on the phone has, if they turn out to have one. */
+  onExisting: (username: string) => Promise<void>
+}
+
+export function CreateUser({ account, done, onExisting }: CreateProps) {
   async function create(values: Values) {
     const wrong = mistakes(values)
     if (wrong) return wrong
     try {
-      await api.createAccount(values.username, values.name, values.password)
+      await api.createAccount(account.id, values.username, values.name, values.password)
     } catch (e) {
-      // Made by an earlier try, whose answer was lost, with the username that was typed then.
       if (codeOf(e) !== 'BAD_STATE') throw e
+      // Made on another phone, or by an earlier try whose answer was lost, with what was typed then;
+      // or it is another user who is signed in by now.
+      const { username } = await api.rpc<State>('get_state')
+      if (!username) throw e
+      return onExisting(username)
     }
     await done()
   }
@@ -51,6 +62,22 @@ export function CreateUser({ account, done }: { account: GoogleAccount; done: ()
         </>}
       </Form>
       <p class="hint">עם שם המשתמש והסיסמה אפשר להיכנס מכל טלפון. כדאי לזכור אותם.</p>
+    </>
+  )
+}
+
+/** In place of an account that was not made, or changed: whoever is on the phone has one. */
+export function Existing({ username, onDone }: { username: string; onDone: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current!.focus() }, [])
+  return (
+    <>
+      <h2 ref={heading} tabIndex={-1}>כבר יש כאן משתמש</h2>
+      <Card class="wide">
+        <p>הטלפון הזה מחובר למשתמש <strong class="username"><bdi>{username}</bdi></strong>.</p>
+        <p>לא יצרנו משתמש חדש, והסיסמה של המשתמש הזה לא השתנתה.</p>
+      </Card>
+      <div class="stack"><Button onClick={onDone}>להמשיך</Button></div>
     </>
   )
 }

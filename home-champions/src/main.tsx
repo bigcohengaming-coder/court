@@ -12,6 +12,7 @@ import { Champions } from './screens/Champions'
 import { waitingCount } from './parents/Approvals'
 import { Parents } from './screens/Parents'
 import { Prizes } from './screens/Prizes'
+import { Existing } from './screens/Enter'
 import { EmailLanding } from './screens/Email'
 import { mustInstallFirst } from './screens/Install'
 import { newHome, NewHome } from './screens/NewHome'
@@ -88,6 +89,8 @@ function Home() {
   const home = state && isActive(state) ? state : null
   useKeepPush(home?.me.id ?? null, home?.vapidPublicKey ?? null, stale)
   const [, setCodeSeen] = useState(false)
+  // A username that turned up when another was asked for, until the person has read it.
+  const [existing, setExisting] = useState<string | null>(null)
   return (
     <CurrentToast.Provider value={toast}>
       <header class="top">
@@ -97,11 +100,13 @@ function Home() {
         <p class="stale">{messageFor(error!)}{state.me !== null && ' מוצג המידע האחרון שנשמר.'}</p>
       )}
       {shown
-        ? isActive(shown)
+        ? existing !== null && existing === shown.username
+          ? <main><Existing username={existing} onDone={() => setExisting(null)} /></main>
+        : isActive(shown)
           ? shown.me.isOwner && newHome.pending()
             ? <main><NewHome code={shown.household.joinCode!} onDone={() => { newHome.done(); setCodeSeen(true) }} /></main>
             : <Tabs state={shown} act={act} />
-          : <main><Welcome state={shown} stale={stale} refresh={refresh} /></main>
+          : <main><Welcome state={shown} stale={stale} refresh={refresh} onExisting={setExisting} /></main>
         : <main>
             {error
               ? <EmptyState icon="📡" title={messageFor(error)}>

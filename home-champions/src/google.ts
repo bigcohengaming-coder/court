@@ -4,6 +4,8 @@ import { AppError, toAppError } from './errors'
 
 export type GoogleReturn = 'ok' | 'cancelled' | 'failed'
 export type GoogleAccount = {
+  /** The user's. */
+  id: string
   email: string
   /** What Google calls them, to start the form with. */
   name: string
@@ -71,12 +73,12 @@ export async function checkGoogle(base: string, headers: Record<string, string>,
   if (!external?.google) throw new AppError('GOOGLE_OFF')
 }
 
-type User = { email?: string; app_metadata?: { providers?: string[] }; user_metadata?: { full_name?: unknown } }
+export type User = { id: string; email?: string; app_metadata?: { providers?: string[] }; user_metadata?: { full_name?: unknown } }
 
 /** Only for what the screens show: the server checks for itself who Google confirmed. */
 export function googleAccount(user: User | null | undefined): GoogleAccount | null {
   if (!user?.app_metadata?.providers?.includes('google')) return null
   const name = String(user.user_metadata?.full_name ?? '').trim()
-  // As long as a name may be, in the database and in its field.
-  return { email: user.email ?? '', name: name.slice(0, 30).trim() }
+  // As long as a name may be, counted as the database does.
+  return { id: user.id, email: user.email ?? '', name: [...name].slice(0, 30).join('').trim() }
 }

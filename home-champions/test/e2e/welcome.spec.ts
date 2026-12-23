@@ -176,6 +176,55 @@ test('a reload in the middle goes on from there, and no password was stored', as
   expect(await count(request, 'public.accounts')).toBe(1)
 })
 
+const existing = (page: Page) => heading(page, 'כבר יש כאן משתמש')
+
+test('one Google account on two phones: the second to finish is told of the first one\'s user, whose password stays', async ({ page, browser }) => {
+  const other = await newPhone(browser)
+  for (const phone of [page, other]) {
+    await phone.goto('/')
+    await button(phone, 'יצירת משתמש חדש').click()
+    await withGoogle(phone)
+    await expect(username(phone)).toBeVisible()
+  }
+  await fillUser(page)
+  await expect(button(page, 'מצטרפים עם קוד')).toBeVisible()
+  await fillUser(other, { username: 'other', password: 'other-password' })
+  await expect(existing(other)).toBeFocused()
+  await expect(other.locator('main')).toContainText('מחובר למשתמש noa')
+  await button(other, 'להמשיך').click()
+  await expect(heading(other, 'שלום נועה!')).toBeVisible()
+  await button(other, 'התנתקות').click()
+  await button(other, 'כבר יש לי משתמש').click()
+  await enter(other, 'noa')
+  await expect(heading(other, 'שלום נועה!')).toBeVisible()
+  await other.context().close()
+})
+
+test('a form left open in one tab changes nothing of whoever signed in from another', async ({ page, context, request }) => {
+  await taken(request, 'dan')
+  const tab = await context.newPage()
+  await tab.goto('/')
+  await button(tab, 'כבר יש לי משתמש').click()
+  await page.goto('/')
+  await button(page, 'יצירת משתמש חדש').click()
+  await withGoogle(page)
+  await expect(username(page)).toBeVisible()
+  await enter(tab, 'dan', 'someone-else')
+  await expect(button(tab, 'מצטרפים עם קוד')).toBeVisible()
+  let passwords = 0
+  await page.route('**/auth/v1/user', route => { passwords++; return route.continue() })
+  // At once, before the page looks again who is signed in.
+  await page.evaluate(() => {
+    for (const [name, value] of [['name', 'נועה'], ['username', 'noa'], ['password', 'password-123']])
+      document.querySelector<HTMLInputElement>(`[name=${name}]`)!.value = value
+    document.querySelector('form')!.requestSubmit()
+  })
+  await expect(existing(page)).toBeVisible()
+  await expect(page.locator('main')).toContainText('מחובר למשתמש dan')
+  expect(passwords).toBe(0)
+  expect(await count(request, 'public.accounts')).toBe(1)
+})
+
 // ------------------------------------------------------------------------- opening a home
 
 test('opening a home shows the join code, to share', async ({ page }) => {

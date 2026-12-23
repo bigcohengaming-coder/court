@@ -8,14 +8,13 @@ import { Button, EmptyState } from '../ui'
 import { Choose, CreateUser, Join, Open, SignIn, WithGoogle } from './Enter'
 import { InstallButton, InstallSteps, linkCode, mustInstallFirst } from './Install'
 
-/** Whoever is signed in with Google, null if nobody is, undefined until it is known. */
-function useAccount() {
+/** Whoever is signed in with Google, null if nobody is, undefined until it is known. Read again with
+ * every state, since another tab may have changed it. */
+function useAccount(state: OutsideState) {
   const [account, setAccount] = useState<GoogleAccount | null>()
-  useEffect(() => {
-    const read = () => { api.account().then(setAccount, () => setAccount(null)) }
-    read()
-    return api.onAuthChange(read)
-  }, [])
+  const read = () => { api.account().then(setAccount, () => setAccount(null)) }
+  useEffect(read, [state])
+  useEffect(() => api.onAuthChange(read), [])
   return account
 }
 
@@ -82,11 +81,12 @@ type WelcomeProps = {
   /** The last refresh failed. */
   stale: boolean
   refresh: () => Promise<boolean>
+  onExisting: (username: string) => void
 }
 
-export function Welcome({ state, stale, refresh }: WelcomeProps) {
+export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
   const { view, go, replace, back } = useView()
-  const account = useAccount()
+  const account = useAccount(state)
   // Set once the server has taken what was sent. Until a refresh succeeds, what shows is out of date.
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
@@ -205,7 +205,12 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
       <>
         {screen !== 'create' && screen !== 'choose' && <button type="button" class="link" onClick={back}>חזרה</button>}
         {screen === 'new' && <WithGoogle />}
-        {screen === 'create' && <CreateUser account={account!} done={() => done()} />}
+        {screen === 'create' && (
+          <CreateUser key={account!.id} account={account!} done={() => done()} onExisting={async username => {
+            onExisting(username)
+            await refresh()
+          }} />
+        )}
         {screen === 'choose' && <Choose name={state.name ?? username!} onJoin={() => go('join')} onOpen={() => go('open')} />}
         {screen === 'join' && <Join name={state.name ?? username!} done={inHome} />}
         {screen === 'open' && <Open name={state.name ?? username!} done={inHome} />}
