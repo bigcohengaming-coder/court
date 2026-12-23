@@ -386,6 +386,8 @@ test('while signing out it says so, and a second tap changes nothing', async ({ 
   await leave(page)
   const busy = page.getByRole('dialog').getByRole('button', { name: 'רק רגע...' })
   await expect(busy).toBeDisabled()
+  // The focus stays where it was.
+  await expect(busy).toBeFocused()
   await busy.click({ force: true })
   await page.waitForTimeout(300)
   await expect(busy).toBeVisible()

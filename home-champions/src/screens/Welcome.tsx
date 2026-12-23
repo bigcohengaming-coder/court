@@ -158,7 +158,7 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
   const signedInAs = (name: string) => (
     <div class="links">
       <span>מחוברים בתור <strong><bdi>{name}</bdi></strong></span>
-      <button type="button" class="link" disabled={leaving} onClick={() => { void signOut() }}>
+      <button type="button" class="link" aria-disabled={leaving} onClick={() => { void signOut() }}>
         {leaving ? 'רק רגע...' : 'התנתקות'}
       </button>
       {username && status !== 'pending' && <p class="hint">כדי לפתוח בית חדש, מתנתקים ויוצרים משתמש חדש.</p>}

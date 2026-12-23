@@ -138,15 +138,18 @@ const localCache: Deps['cache'] = {
 
 /** `p_own`: the caller's username, when the password is their own. */
 async function resetPassword({ p_member_id, p_password, p_own }: Record<string, unknown>) {
+  const user = api.storedUserId()
+  // Whoever signs out meanwhile stays out, whoever comes next.
+  const left = () => api.storedUserId() !== user
   await api.resetPassword(p_member_id as string, p_password as string)
-  if (!p_own) return
+  if (!p_own || left()) return
   // The server has signed them out everywhere, here too. If this fails the password is set all the
   // same, and is asked for once the phone finds out.
   await api.signIn(p_own as string, p_password as string).catch(() => {})
-  saveAgain()
+  if (!left()) saveAgain()
 }
 
-const createAppStore = () => createStore({
+export const createAppStore = () => createStore({
   // The one action that is not in the database. Named and called like the rest, so that a locked
   // area, a toast and a refresh go the same way.
   call: (name, args) => name === 'reset_password' ? resetPassword(args) : api.rpc(name, args),

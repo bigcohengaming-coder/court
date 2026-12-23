@@ -69,7 +69,7 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 .button-go { background: var(--go); color: #fff; }
 .button-plain { background: var(--card); border-color: var(--line); }
 .button-danger { background: var(--danger); color: #fff; }
-.button:disabled { background: var(--line); border-color: var(--line); color: var(--ink); cursor: default; }
+.button:disabled, .button[aria-disabled="true"] { background: var(--line); border-color: var(--line); color: var(--ink); cursor: default; }
 
 .amount {
   display: inline-block;

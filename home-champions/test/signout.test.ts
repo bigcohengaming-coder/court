@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 type Trouble = 'offline' | '503' | 'hanging' | null
 let server: Server
+/** The request that is held, by its path or its action in the account function. */
+let holding = ''
 /** What becomes of a session's renewal, and of its end on the server. */
 let trouble: Trouble = null
 let held: (() => void)[] = []
@@ -26,10 +28,18 @@ const json = (res: ServerResponse, body: unknown) => {
   res.end(JSON.stringify(body))
 }
 
-function answer(req: IncomingMessage, res: ServerResponse) {
+async function answer(req: IncomingMessage, res: ServerResponse) {
+  let body = ''
+  for await (const part of req) body += part
   const { pathname, searchParams } = new URL(req.url!, 'http://x')
   const grant = searchParams.get('grant_type')
   requests.push({ path: grant ? `${pathname} ${grant}` : pathname, token: req.headers.authorization ?? '' })
+  if (pathname === '/functions/v1/account' || pathname === '/auth/v1/user') {
+    const action = pathname === '/auth/v1/user' ? 'user' : JSON.parse(body).action
+    const reply = () => json(res, action === 'user' ? session('user-a', 'a3').user
+      : action === 'sign_in' ? { access_token: token('user-a', 'a3'), refresh_token: 'refresh-a3' } : { ok: true })
+    return action === holding ? void held.push(reply) : reply()
+  }
   if (grant === 'password') return json(res, session('user-b', 'b'))
   const good = () => {
     if (pathname === '/auth/v1/logout') return res.writeHead(204).end()
@@ -43,6 +53,7 @@ function answer(req: IncomingMessage, res: ServerResponse) {
 
 beforeEach(async () => {
   trouble = null
+  holding = ''
   held = []
   requests = []
   kept.clear()
@@ -73,9 +84,11 @@ async function start(expires_at: number) {
   kept.set('hc.auth', JSON.stringify(session('user-a', 'a', expires_at)))
   vi.resetModules()
   const { api } = await import('../src/api')
+  const { createAppStore } = await import('../src/state')
+  const store = createAppStore()
   const seen: (string | null)[] = []
   api.onAuthChange(id => seen.push(id))
-  return { api, seen }
+  return { api, seen, store }
 }
 const soon = <T>(p: Promise<T>) =>
   Promise.race([p.then(() => 'done'), new Promise(resolve => setTimeout(resolve, 1000, 'still waiting'))])
@@ -116,6 +129,43 @@ for (const [what, expires] of [['an expired', -60], ['a good', 3600]] as const) 
     else expect(ended[0]).toBe(`Bearer ${token('user-a', 'a')}`)
   })
 }
+
+// A parent who sets a new password for themselves is signed in with it, unless they left meanwhile.
+const own = { p_member_id: 'member-1', p_password: 'password-456', p_own: 'mom' }
+
+test('a parent\'s own new password signs them in again', async () => {
+  const { api, store } = await start(now() + 3600)
+  expect(await store.act('reset_password', own)).toMatchObject({ ok: true })
+  expect(JSON.parse(kept.get('hc.auth')!).refresh_token).toBe('refresh-a3')
+  expect(api.storedUserId()).toBe('user-a')
+})
+
+for (const stage of ['reset_password', 'sign_in', 'user']) {
+  test.each(['nobody', 'user-b'])(`signing out during it (${stage}) is final, with %s next`, async next => {
+    const { api, seen, store } = await start(now() + 3600)
+    holding = stage
+    const done = store.act('reset_password', own)
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    await api.signOut()
+    if (next === 'user-b') await api.signIn('b@home.example', 'password-123')
+    held.forEach(reply => reply())
+    await done
+    await wait(200)
+    expect(api.storedUserId()).toBe(next === 'user-b' ? 'user-b' : null)
+    expect(seen.slice(seen.indexOf(null))).not.toContain('user-a')
+    if (next === 'user-b') expect(JSON.parse(kept.get('hc.auth')!).refresh_token).toBe('refresh-b')
+  })
+}
+
+test('an anonymous session, from before there were usernames, is signed out too', async () => {
+  const { api } = await start(now() + 3600)
+  const session = JSON.parse(kept.get('hc.auth')!)
+  kept.set('hc.auth', JSON.stringify({ ...session, user: { ...session.user, email: '', is_anonymous: true } }))
+  expect(await api.account()).toBeNull()
+  await api.signOut()
+  expect(await api.userId()).toBeNull()
+  await vi.waitFor(() => expect(requests.at(-1)?.path).toBe('/auth/v1/logout'))
+})
 
 test('a call that still waits for the session is given up with it, and never sent for the next user', async () => {
   trouble = 'hanging'

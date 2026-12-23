@@ -55,12 +55,13 @@ type Tokens = { access_token: string; refresh_token: string }
 
 /** What goes through the account function (supabase/functions/account), which answers a refusal
  * with { error: CODE }. */
-function usernames(base: string, { headers, token, enter }: {
+function usernames(base: string, { headers, token, entrance }: {
   headers: Record<string, string>
   /** The signed-in user's; null when signed out. */
   token(): Promise<string | null>
-  /** Makes these this phone's session. */
-  enter(tokens: Tokens): Promise<void>
+  /** Called as a sign-in starts. What it returns makes the tokens this phone's session, or throws
+   * if whoever was signed in has signed out meanwhile. */
+  entrance(): (tokens: Tokens) => Promise<void>
 }) {
   async function call<T>(body: object, authorization: Record<string, string> = {}): Promise<T> {
     let status: number, text: string
@@ -79,8 +80,10 @@ function usernames(base: string, { headers, token, enter }: {
     if (status !== 200 || !answer || answer.error) throw toAppError(answer?.error ?? '', status)
     return answer
   }
-  const signIn = async (username: string, password: string) =>
-    enter(await call<Tokens>({ action: 'sign_in', username, password }))
+  const signIn = async (username: string, password: string) => {
+    const enter = entrance()
+    await enter(await call<Tokens>({ action: 'sign_in', username, password }))
+  }
 
   return {
     signIn,
@@ -192,7 +195,13 @@ function supabaseApi(): Api {
       await userId(supabase)
       return (await supabase.auth.getSession()).data.session?.access_token ?? null
     },
-    enter: async tokens => done(await client().auth.setSession(tokens))
+    entrance() {
+      const at = connection()
+      return async tokens => {
+        if (at !== current) throw new AppError('OFFLINE')
+        done(await at.supabase.auth.setSession(tokens))
+      }
+    }
   })
 
   return {
@@ -298,7 +307,13 @@ function devApi(base: string): Api {
       const session = sessionNow()
       return session && `dev-${session}`
     },
-    async enter(tokens) { become(tokens.access_token.replace('dev-', ''), tokens.refresh_token) }
+    entrance() {
+      const before = sessionNow()
+      return async tokens => {
+        if (sessionNow() !== before) throw new AppError('OFFLINE')
+        become(tokens.access_token.replace('dev-', ''), tokens.refresh_token)
+      }
+    }
   })
 
   return {
