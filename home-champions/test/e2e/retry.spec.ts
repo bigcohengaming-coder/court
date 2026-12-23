@@ -174,6 +174,36 @@ test('the same new user typed over again, after a lost answer, is not taken', as
   await expectOnce(page, home)
 })
 
+test('after a lost answer and a reload, the same details typed again go on', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const ask = await toJoin(page, home)
+  await dropAccountAnswer(page, 'create')
+  await ask.click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.reload()
+  await newUser(page, { name: 'תמר', username: 'Tamar' })
+  // The user is there already, so what is left is the code.
+  await expect(page.getByText('מחוברים בתור')).toContainText('tamar')
+  await expect(page.getByLabel('השם שלך')).toHaveCount(0)
+  await ask.click()
+  await expectOnce(page, home)
+  expect((await home.sql(`select name from public.members where status = 'pending'`))[0].name).toBe('תמר')
+})
+
+test('someone with a home who makes their user over again lands in it', async ({ page, request }) => {
+  const home = await makeHome(request, [])
+  const ask = await toJoin(page, home)
+  await ask.click()
+  await expectOnce(page, home)
+  const [{ id }] = await home.sql(`select id from public.members where status = 'pending'`)
+  await home.owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child', p_gender: 'female' })
+  await page.evaluate(() => { localStorage.clear(); history.replaceState(null, '', '/') })
+  await page.goto('/')
+  await newUser(page, { name: 'תמר', username: 'tamar' })
+  await expect(page.getByRole('heading', { name: /שלום/ })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'ניווט ראשי' })).toBeVisible()
+})
+
 test('a home opened with the answer lost is not opened twice', async ({ page, request }) => {
   await makeHome(request)
   await installed(page)

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import type { OutsideState } from '../types'
 import { Button, EmptyState } from '../ui'
-import { Choose, CreateUser, Join, Open, SignIn, type NewUser } from './Enter'
+import { Choose, CreateUser, Join, Open, SignIn, type NewUser, type Sent } from './Enter'
 import { InstallButton, InstallSteps, linkCode, mustInstallFirst } from './Install'
 
 /** The email of the account signed in here, null if there is none, undefined until it is known. */
@@ -17,7 +17,7 @@ function useAccount() {
   return account
 }
 
-const VIEWS = ['start', 'new', 'choose', 'join', 'open', 'signin'] as const
+const VIEWS = ['start', 'new', 'choose', 'join', 'open', 'signin', 'confirm'] as const
 type View = (typeof VIEWS)[number]
 
 /** Kept in the history, so that the phone's back button goes one step back. */
@@ -92,6 +92,14 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
 
+  // Signing in from one of the forms, which stays up until it is known what the user has.
+  const [entering, setEntering] = useState(false)
+  // The form that led to the wait for the emailed link, which is a step over it.
+  const [confirming, setConfirming] = useState<'open' | 'signin' | null>(null)
+  const opened = useRef<Sent>({})
+
+  const checking = view === 'confirm' && confirming !== null
+  const step = view !== 'confirm' ? view : confirming ?? 'start'
   const status = state.me?.status
   const username = state.username ?? (made ? user!.username : null)
   const screen = pick()
@@ -101,29 +109,42 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
     if (sent && stale) return 'waiting'
     if (status === 'pending') return 'pending'
     if (mustInstallFirst()) return 'install'
+    if (entering && (step === 'signin' || step === 'new')) return step
     if (username) {
-      if (view === 'signin') return 'signin'
-      return !status || view === 'join' ? 'join' : status
+      if (step === 'signin') return 'signin'
+      return !status || step === 'join' ? 'join' : status
     }
     if (account === undefined) return 'loading'
     // An account that has not opened its home yet.
     if (account) return 'open'
     // What was typed is gone after a reload, and the steps after it with it.
-    return user || view === 'new' || view === 'signin' ? view : 'start'
+    return user || step === 'new' || step === 'signin' ? step : 'start'
   }
 
-  const start = (url?: string) => {
-    setUser(null)
-    setMade(false)
+  /** `existing` is a user who is signed in by now, and typed their details all over. */
+  const start = (url?: string, existing: NewUser | null = null) => {
+    setUser(existing)
+    setMade(existing !== null)
+    setConfirming(null)
+    opened.current = {}
     replace('start', url)
   }
   /** The server took it. A url replaces the address, once the link's join code has done its job. */
-  const done = async (url?: string) => {
+  const done = async (url?: string, existing?: NewUser) => {
     await refresh()
     setSent(true)
-    start(url)
+    start(url, existing)
   }
   const inHome = () => done(location.pathname)
+  const enter = async (login: string, password: string, existing?: NewUser) => {
+    setEntering(true)
+    try {
+      await api.signIn(login, password)
+      await done(undefined, existing)
+    } finally {
+      setEntering(false)
+    }
+  }
   const signOut = async () => {
     await api.signOut()
     setSent(false)
@@ -138,7 +159,18 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
     </div>
   )
 
-  return <div ref={ref}>{content()}</div>
+  const check = (from: 'open' | 'signin') => ({
+    sent: opened.current,
+    checking,
+    onCheck() {
+      setConfirming(from)
+      go('confirm')
+    },
+    onBack: back
+  })
+
+  // What was typed is held here through a step that has no form (update.ts).
+  return <div ref={ref} data-typed={user ? '' : undefined}>{content()}</div>
 
   function content() {
     switch (screen) {
@@ -192,16 +224,18 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
     }
 
     // Making the user signs in, with the form still open: it has to stay the same one.
-    const canGoBack = screen === 'signin' || (screen === 'join' && status) || !(username || account)
+    // The wait for the emailed link has a button of its own that leads to the form.
+    const canGoBack = !checking && (screen === 'signin' || (screen === 'join' && status) || !(username || account))
     return (
       <>
         {canGoBack && <button type="button" class="link" onClick={back}>חזרה</button>}
-        {screen === 'new' && <CreateUser user={user} onReady={ready => { setUser(ready); go('choose') }} />}
+        {screen === 'new' && <CreateUser user={user} onReady={ready => { setUser(ready); go('choose') }}
+          onExisting={who => enter(who.username, who.password, who)} />}
         {screen === 'choose' && <Choose name={user!.name} onJoin={() => go('join')} onOpen={() => go('open')} />}
         {screen === 'join' && <Join user={user} signedIn={username !== null} returning={status === 'removed'}
           onMade={ready => { setUser(ready); setMade(true) }} done={inHome} />}
-        {screen === 'open' && <Open user={user} account={account ?? null} done={inHome} />}
-        {screen === 'signin' && <SignIn done={done} />}
+        {screen === 'open' && <Open user={user} account={account ?? null} {...check('open')} done={inHome} />}
+        {screen === 'signin' && <SignIn enter={enter} {...check('signin')} />}
         {screen !== 'signin' && (username || account) && signedInAs((username || account)!)}
       </>
     )

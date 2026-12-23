@@ -11,8 +11,9 @@ export function keepUpToDate(worker: ServiceWorkerContainer, page: Document, rel
   })
   page.addEventListener('visibilitychange', () => {
     if (page.visibilityState !== 'visible') return
-    // A hidden form counts too: what was typed in it is kept for when it shows again.
-    if (changed && !page.querySelector('form, dialog[open]')) return reload()
+    // A hidden form counts too: what was typed in it is kept for when it shows again. data-typed
+    // marks a screen with no form that holds what was typed in an earlier one.
+    if (changed && !page.querySelector('form, dialog[open], [data-typed]')) return reload()
     // Browsers look by themselves only when a page is loaded.
     void worker.getRegistration().then(r => r?.update()).catch(() => { /* no connection: next time */ })
   })

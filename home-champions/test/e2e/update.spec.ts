@@ -38,7 +38,29 @@ test('a phone that comes back to the app moves to the new version, but not over 
     expect(await sameLoad()).toBe(true)
     await expect(page.getByLabel('השם שלך')).toHaveValue('נועה')
 
-    await page.getByRole('button', { name: 'חזרה' }).click()
+    // Between the forms too, while what was typed waits for the last step.
+    await page.route('**/functions/v1/account', route =>
+      route.fulfill({ headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, json: { ok: true } }))
+    await page.getByLabel('שם משתמש').fill('noa')
+    await page.getByLabel('סיסמה').fill('password-123')
+    await page.getByRole('button', { name: 'להמשיך' }).click()
+    await expect(page.getByRole('button', { name: 'מצטרפים עם קוד' })).toBeVisible()
+    await comeBack()
+    await page.waitForTimeout(300)
+    expect(await sameLoad()).toBe(true)
+    await page.getByRole('button', { name: 'מצטרפים עם קוד' }).click()
+
+    // Starting over from the first screen, which holds nothing.
+    await page.evaluate(() => { history.replaceState(null, '') })
+    await page.reload()
+    await page.evaluate(() => { (window as any).sameLoad = true })
+    await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/const VERSION = '\w+'/, "const VERSION = 'later'"))
+    await page.evaluate(() => {
+      navigator.serviceWorker.addEventListener('controllerchange', () => { (window as any).updated = true })
+    })
+    await comeBack()
+    await page.waitForFunction(() => (window as any).updated, undefined, { timeout: 10_000 })
     await comeBack()
     await expect.poll(() => sameLoad().catch(() => true)).toBe(false)
     await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()

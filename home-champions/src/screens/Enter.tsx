@@ -1,14 +1,14 @@
 // The steps on the way into a home: a new user, then joining or opening; or signing in.
 // A new user is made only with the last step, so what is typed waits in memory until then.
-import { useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import { codeOf, messageFor } from '../errors'
 import type { State } from '../types'
-import { Button, Field } from '../ui'
+import { Button, Field, PasswordField } from '../ui'
 import { cleanUsername } from '../username'
 import { CheckEmail } from './Email'
 import {
-  CodeField, EmailField, errorsFor, fieldOf, filled, Form, mistakes, NameField, PasswordField, PinFields, UsernameField,
+  CodeField, EmailField, errorsFor, fieldOf, filled, Form, mistakes, NameField, NewPasswordField, PinFields, UsernameField,
   type Errors, type Values
 } from './Form'
 import { linkCode } from './Install'
@@ -17,15 +17,49 @@ import { newHome } from './NewHome'
 /** Someone who is signing up. The password is kept nowhere but here. */
 export type NewUser = { name: string; username: string; password: string }
 
-export function CreateUser({ user, onReady }: { user: NewUser | null; onReady: (user: NewUser) => void }) {
+/** Whether the person has gone back from the form, whose answer then must not move them on. */
+function useGone() {
+  const gone = useRef(false)
+  useEffect(() => () => { gone.current = true }, [])
+  return gone
+}
+
+type CreateUserProps = {
+  user: NewUser | null
+  onReady: (user: NewUser) => void
+  /** Signs in as this user, if they exist, and goes on from there. */
+  onExisting: (user: NewUser) => Promise<void>
+}
+
+export function CreateUser({ user, onReady, onExisting }: CreateUserProps) {
+  const gone = useGone()
   async function check(values: Values) {
     const wrong = mistakes(values)
     if (wrong) return wrong
     const { name, password } = values
     const username = cleanUsername(values.username)!
+    const typed = { name, username, password }
     // Not twice for the same: an answer that was lost further on may have made this very user.
-    if (user?.username !== username || user.password !== password) await api.checkUsername(username)
-    onReady({ name, username, password })
+    if (user?.username !== username || user.password !== password) {
+      try {
+        await api.checkUsername(username)
+      } catch (e) {
+        if (codeOf(e) !== 'USERNAME_TAKEN') throw e
+        // The page may have been reloaded after such an answer. Then the password fits.
+        if (!gone.current) return existing(typed)
+      }
+    }
+    if (!gone.current) onReady(typed)
+  }
+
+  async function existing(typed: NewUser): Promise<Errors | void> {
+    try {
+      await onExisting(typed)
+    } catch (e) {
+      // The limit is on guesses at this username, so it does exist.
+      if (!['invalid_credentials', 'over_request_rate_limit'].includes(codeOf(e))) throw e
+      return { username: `${messageFor('USERNAME_TAKEN')} אם הוא שלכם, חוזרים ונכנסים דרך ״כבר יש לי משתמש״.` }
+    }
   }
   return (
     <>
@@ -34,7 +68,7 @@ export function CreateUser({ user, onReady }: { user: NewUser | null; onReady: (
         {errors => <>
           <NameField value={user?.name} error={errors.name} />
           <UsernameField value={user?.username} error={errors.username} />
-          <PasswordField value={user?.password} error={errors.password} />
+          <NewPasswordField value={user?.password} error={errors.password} />
         </>}
       </Form>
       <p class="hint">עם שם המשתמש והסיסמה אפשר להיכנס מכל טלפון. כדאי לזכור אותם.</p>
@@ -117,7 +151,7 @@ export function Join({ user, signedIn, returning, onMade, done }: JoinProps) {
           {!user && <NameField error={errors.name}
             hint={returning ? 'בבית שכבר הייתם בו יישאר השם הקודם.' : undefined} />}
           {!signedIn && refused.includes('username') && <UsernameField value={user?.username} error={errors.username} />}
-          {!signedIn && refused.includes('password') && <PasswordField value={user?.password} error={errors.password} />}
+          {!signedIn && refused.includes('password') && <NewPasswordField value={user?.password} error={errors.password} />}
         </>}
       </Form>
     </>
@@ -125,6 +159,35 @@ export function Join({ user, signedIn, returning, onMade, done }: JoinProps) {
 }
 
 type Opening = NewUser & { home: string; pin: string; email?: string }
+/** What was sent from the forms, for the steps after them. `mailed` is the email and password that a
+ * mail went out for, `unconfirmed` the account that signing in found not to be confirmed yet. */
+export type Sent = { opening?: Opening; mailed?: string; unconfirmed?: { email: string; password: string } }
+
+/** Waiting for the emailed link is a step of its own over the form that led to it. The form stays
+ * in the page, hidden, so that nothing typed is lost. */
+type Checking = {
+  /** Outlives the form, for whoever goes further back and returns. */
+  sent: Sent
+  checking: boolean
+  onCheck: () => void
+  onBack: () => void
+}
+
+/** Where the focus goes when the form shows again: to what is wrong in it, or to the address. */
+function useFocusBack(checking: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const before = useRef(checking)
+  useEffect(() => {
+    if (before.current && !checking) {
+      const find = (selector: string) => ref.current!.querySelector<HTMLElement>(selector)
+      const target = find('[aria-invalid="true"]') ?? find('[name="email"], [name="login"]') ?? find('h2')!
+      if (target.matches('h2')) target.tabIndex = -1
+      target.focus()
+    }
+    before.current = checking
+  }, [checking])
+  return ref
+}
 
 /** Signs up, or in: an earlier try may have made the account, and only its answer was lost. */
 async function register(email: string, password: string) {
@@ -144,19 +207,19 @@ async function register(email: string, password: string) {
 /** The codes that leave open whether the server did it. */
 const NO_ANSWER = ['OFFLINE', 'SERVER_DOWN', 'UNKNOWN']
 
-type OpenProps = {
+type OpenProps = Checking & {
   user: NewUser | null
   /** The email of the account that is signed in, if one is. */
   account: string | null
   done: () => Promise<void>
 }
 
-export function Open({ user, account, done }: OpenProps) {
+export function Open({ user, account, sent, checking, onCheck, onBack, done }: OpenProps) {
   const { refused, noting } = useRefused()
-  // Waiting for the emailed link. The form stays in the page, hidden, so nothing typed is lost.
-  const [waiting, setWaiting] = useState<Opening | null>(null)
   const [found, setFound] = useState<Errors>()
-  const sent = useRef('')
+  const gone = useGone()
+  const form = useFocusBack(checking)
+  const before = sent.opening
 
   /** For the account that is signed in. */
   async function create({ home, name, username, pin }: Opening) {
@@ -183,13 +246,14 @@ export function Open({ user, account, done }: OpenProps) {
     if (wrong) return wrong
     const all = { ...user, ...values } as Opening
     const email = all.email?.trim()
+    sent.opening = all
     // Asked again here: an earlier try may have signed up and then failed to create the home.
     if (email && (await api.account())?.toLowerCase() !== email.toLowerCase()) {
       // The same again, after a look at the address: no second mail, of which there are few.
       const mark = JSON.stringify([email.toLowerCase(), all.password])
-      if (sent.current === mark || await noting(() => register(email, all.password)) === 'confirm') {
-        sent.current = mark
-        setWaiting(all)
+      if (sent.mailed === mark || await noting(() => register(email, all.password)) === 'confirm') {
+        sent.mailed = mark
+        if (!gone.current) onCheck()
         return
       }
     }
@@ -205,24 +269,24 @@ export function Open({ user, account, done }: OpenProps) {
       if (!fieldOf(code)) throw e
       // Someone took the username while the email waited. It is chosen again in the form.
       setFound(errorsFor(code))
-      setWaiting(null)
+      onBack()
     }
   }
 
   return (
     <>
-      {waiting && <CheckEmail email={waiting.email!.trim()} justSent onBack={() => setWaiting(null)}
-        onContinue={() => proceed(waiting)} />}
-      <div hidden={waiting !== null}>
+      {checking && <CheckEmail email={before!.email!.trim()} justSent onBack={onBack} onContinue={() => proceed(before!)} />}
+      <div ref={form} hidden={checking}>
         <h2>פותחים בית חדש</h2>
         <Form submit="לפתוח את הבית" onSubmit={open} found={found}>
           {errors => <>
-            <Field name="home" label="שם הבית" autocomplete="off" maxLength={30} hint="למשל: משפחת כהן" error={errors.home} />
+            <Field name="home" label="שם הבית" autocomplete="off" maxLength={30} hint="למשל: משפחת כהן"
+              defaultValue={before?.home} error={errors.home} />
             {!user && <NameField error={errors.name} />}
             {(!user || refused.includes('username')) && <UsernameField value={user?.username} error={errors.username} />}
-            {!account && <EmailField error={errors.email} hint="נשלח אליו קישור לאישור." />}
-            {!account && refused.includes('password') && <PasswordField value={user?.password} error={errors.password} />}
-            <PinFields errors={errors} />
+            {!account && <EmailField value={before?.email} error={errors.email} hint="נשלח אליו קישור לאישור." />}
+            {!account && refused.includes('password') && <NewPasswordField value={user?.password} error={errors.password} />}
+            <PinFields value={before?.pin} errors={errors} />
           </>}
         </Form>
       </div>
@@ -230,14 +294,13 @@ export function Open({ user, account, done }: OpenProps) {
   )
 }
 
-export function SignIn({ done }: { done: () => Promise<void> }) {
-  // Set for an account whose email is not confirmed yet.
-  const [waiting, setWaiting] = useState<{ email: string; password: string } | null>(null)
-
-  async function enter(login: string, password: string) {
-    await api.signIn(login, password)
-    await done()
-  }
+export function SignIn({ enter, sent, checking, onCheck, onBack }: Checking & {
+  /** Signs in and goes on from there. */
+  enter: (login: string, password: string) => Promise<void>
+}) {
+  const waiting = sent.unconfirmed
+  const gone = useGone()
+  const form = useFocusBack(checking)
 
   async function signIn({ login, password }: Values): Promise<Errors | void> {
     const wrong: Errors = {}
@@ -249,22 +312,23 @@ export function SignIn({ done }: { done: () => Promise<void> }) {
     } catch (e) {
       const code = codeOf(e)
       if (code !== 'email_not_confirmed') return { form: messageFor(code) }
-      setWaiting({ email: login.trim(), password })
+      sent.unconfirmed = { email: login.trim(), password }
+      if (!gone.current) onCheck()
     }
   }
   return (
     <>
-      {waiting && (
-        <CheckEmail email={waiting.email} justSent={false} onBack={() => setWaiting(null)}
+      {checking && waiting && (
+        <CheckEmail email={waiting.email} justSent={false} onBack={onBack}
           onContinue={() => enter(waiting.email, waiting.password)} />
       )}
-      <div hidden={waiting !== null}>
+      <div ref={form} hidden={checking}>
         <h2>כניסה</h2>
         <Form submit="כניסה" onSubmit={signIn}>
           {errors => <>
             <Field name="login" label="שם משתמש או אימייל" autocomplete="username" autocapitalize="none" spellcheck={false} dir="auto"
               hint="אימייל מתאים רק להורה שפתח את הבית." error={errors.login} />
-            <Field name="password" label="סיסמה" type="password" autocomplete="current-password" dir="ltr" error={errors.password} />
+            <PasswordField name="password" autocomplete="current-password" error={errors.password} />
           </>}
         </Form>
         <p class="hint">שכחתם את הסיסמה? אחד ההורים יכול לקבוע חדשה באזור ההורים.</p>

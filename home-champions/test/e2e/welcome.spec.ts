@@ -147,7 +147,7 @@ test('a taken username, and a bad one, are said at its field', async ({ page, re
   const calls = countCalls(page)
   await page.goto('/')
   await newUser(page, { username: ' NOA ' })
-  await expect(username(page)).toHaveAccessibleDescription(/כבר תפוס/)
+  await expect(username(page)).toHaveAccessibleDescription(/כבר תפוס.*״כבר יש לי משתמש״/)
   await expect(username(page)).toBeFocused()
   await expect(page.getByLabel('השם שלך')).toHaveValue('נועה')
   for (const bad of ['נ', 'noa k', 'noa@home.co', 'a'.repeat(21)]) {
@@ -156,11 +156,11 @@ test('a taken username, and a bad one, are said at its field', async ({ page, re
     await expect(username(page)).toHaveAccessibleDescription(/2 עד 20 תווים/)
   }
   // Asked when the form is sent, not at every key; and what cannot be is not asked.
-  expect(calls).toEqual({ check: 1 })
+  expect(calls).toEqual({ check: 1, sign_in: 1 })
   await username(page).fill('נועה')
   await button(page, 'להמשיך').click()
   await expect(button(page, 'מצטרפים עם קוד')).toBeVisible()
-  expect(calls).toEqual({ check: 2 })
+  expect(calls).toEqual({ check: 2, sign_in: 1 })
   expect(await count(request, 'public.accounts')).toBe(1)
 })
 
@@ -466,6 +466,80 @@ test('a sign-in shows that it is under way, and a failed one says the same whoev
     await expect(page.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
     await expect(page.getByLabel('שם משתמש או אימייל')).toHaveValue(login)
   }
+})
+
+test('signing in by email goes straight to the home, however slow the answer', async ({ page, browser }) => {
+  await openHome(page)
+  const phone = await newPhone(browser)
+  await phone.goto('/')
+  await button(phone, 'כבר יש לי משתמש').click()
+  await phone.route('**/rpc/get_state', async route => {
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+  for (const login of ['mom@example.com', 'mom']) {
+    await phone.evaluate(() => {
+      const w = window as any
+      w.seen = []
+      new MutationObserver(() => { w.seen.push(document.querySelector('main h2')?.textContent) })
+        .observe(document.body, { childList: true, subtree: true })
+    })
+    await enter(phone, login)
+    await expect(button(phone, 'רק רגע...')).toBeVisible()
+    await expect(board(phone)).toBeVisible()
+    expect(await phone.evaluate(() => (window as any).seen)).not.toContain('פותחים בית חדש')
+    await phone.evaluate(() => { localStorage.clear(); history.replaceState(null, '', '/') })
+    await phone.reload()
+    await button(phone, 'כבר יש לי משתמש').click()
+  }
+})
+
+test('an answer about a username that comes after going back changes nothing', async ({ page }) => {
+  let answer!: () => void
+  const held = new Promise<void>(resolve => { answer = resolve })
+  await page.route('**/functions/v1/account', async route => {
+    await held
+    await route.continue()
+  })
+  await page.goto('/')
+  await newUser(page)
+  await expect(button(page, 'רק רגע...')).toBeVisible()
+  await button(page, 'חזרה').click()
+  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
+  const answered = page.waitForResponse('**/functions/v1/account')
+  answer()
+  await answered
+  await page.waitForTimeout(300)
+  await expect(button(page, 'יצירת משתמש חדש')).toBeVisible()
+})
+
+test('a password can be shown, and hidden again', async ({ page }) => {
+  await page.goto('/')
+  const check = async () => {
+    const password = page.getByLabel('סיסמה')
+    await expect(password).toHaveAttribute('type', 'password')
+    await password.fill('password-12')
+    await button(page, 'להציג את הסיסמה').click()
+    await expect(password).toHaveAttribute('type', 'text')
+    await expect(password).toBeFocused()
+    await page.keyboard.type('3')
+    await expect(password).toHaveValue('password-123')
+    await button(page, 'להסתיר את הסיסמה').click()
+    await expect(password).toHaveAttribute('type', 'password')
+    await expect(password).toHaveValue('password-123')
+    await expect(password).toBeFocused()
+    // It did not send the form.
+    await expect(page.locator('[aria-invalid]')).toHaveCount(0)
+  }
+  await button(page, 'יצירת משתמש חדש').click()
+  await check()
+  await button(page, 'חזרה').click()
+  await button(page, 'כבר יש לי משתמש').click()
+  await check()
+  await button(page, 'חזרה').click()
+  await newUser(page)
+  await button(page, 'פותחים בית חדש').click()
+  await expect(button(page, 'להציג את הסיסמה')).toHaveCount(0)
 })
 
 test('nobody is sent to a login code, or to the old way in for the owner', async ({ page, browser }) => {

@@ -131,6 +131,81 @@ test('a mistyped address can be corrected, with the rest still filled in', async
   expect((await outbox(page)).map(m => m.email)).toEqual(['mon@example.com', EMAIL])
 })
 
+test('every way back from the mail screen leads to the form, with everything kept', async ({ page }) => {
+  await upToCheck(page)
+  await expect(checkStep(page)).toBeVisible()
+  const kept = async () => {
+    await expect(page.getByRole('heading', { name: 'פותחים בית חדש' })).toBeVisible()
+    await expect(page.getByLabel('שם הבית')).toHaveValue('משפחת כהן')
+    await expect(page.getByLabel('אימייל')).toHaveValue(EMAIL)
+    await expect(page.getByLabel('קוד סודי להורים', { exact: true })).toHaveValue('1234')
+    await expect(page.getByLabel('שוב את הקוד הסודי')).toHaveValue('1234')
+  }
+  // One button leads back, not two that lead to different places.
+  await expect(page.getByRole('button', { name: 'חזרה' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'לתקן את הכתובת' }).click()
+  await kept()
+  await expect(page.getByLabel('אימייל')).toBeFocused()
+  await submit(page)
+  await expect(checkStep(page)).toBeVisible()
+  await page.goBack()
+  await kept()
+  await expect(page.getByLabel('אימייל')).toBeFocused()
+
+  // Even from a step further back.
+  await page.goBack()
+  await page.getByRole('button', { name: 'פותחים בית חדש' }).click()
+  await kept()
+  await submit(page)
+  await expect(checkStep(page)).toBeVisible()
+  expect(await outbox(page)).toHaveLength(1)
+})
+
+test('whoever goes back before the mail was sent is not moved on to its screen', async ({ page }) => {
+  let answer!: () => void
+  const held = new Promise<void>(resolve => { answer = resolve })
+  await page.route('**/auth', async route => {
+    await held
+    await route.continue()
+  })
+  await upToCheck(page)
+  await page.getByRole('button', { name: 'חזרה' }).click()
+  const open = page.getByRole('button', { name: 'פותחים בית חדש' })
+  await expect(open).toBeVisible()
+  const answered = page.waitForResponse('**/auth')
+  answer()
+  await answered
+  await page.waitForTimeout(300)
+  await expect(checkStep(page)).toHaveCount(0)
+  // The mail that went out counts all the same.
+  await open.click()
+  await submit(page)
+  await expect(checkStep(page)).toBeVisible()
+  expect(await outbox(page)).toHaveLength(1)
+})
+
+test('going back from the mail screen after signing in leads to signing in', async ({ page, request }) => {
+  await request.post(`${api()}/auth`, { data: { action: 'signUp', email: EMAIL, password: PASSWORD } })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await enter(page, EMAIL)
+  await expect(checkStep(page)).toBeFocused()
+  const login = page.getByLabel('שם משתמש או אימייל')
+  for (const back of [() => page.getByRole('button', { name: 'חזרה' }).click(), () => page.goBack()]) {
+    await back()
+    await expect(login).toHaveValue(EMAIL)
+    await expect(login).toBeFocused()
+    await page.getByRole('button', { name: 'כניסה', exact: true }).click()
+    await expect(checkStep(page)).toBeVisible()
+  }
+  // From further back, forward again.
+  for (const _ of [1, 2]) await page.goBack()
+  await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
+  for (const _ of [1, 2]) await page.goForward()
+  await expect(checkStep(page)).toBeVisible()
+  await expect(page.getByText(EMAIL)).toBeVisible()
+})
+
 test('an address that is already registered says so', async ({ page, request }) => {
   await request.post(`${api()}/auth`, { data: { action: 'signUp', email: EMAIL, password: 'another-password' } })
   await clickTheLink(page)

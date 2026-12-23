@@ -210,9 +210,13 @@ export function ShareJoinCode({ code }: { code: string }) {
   )
 }
 
-type FieldProps = InputHTMLAttributes & { label: string; hint?: string; error?: string }
+type FieldProps = InputHTMLAttributes & {
+  label: string; hint?: string; error?: string
+  /** Goes last, under the texts. */
+  under?: ComponentChildren
+}
 
-export function Field({ label, hint, error, ...input }: FieldProps) {
+export function Field({ label, hint, error, under, ...input }: FieldProps) {
   const id = useId()
   const describedBy = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ')
   return (
@@ -221,7 +225,32 @@ export function Field({ label, hint, error, ...input }: FieldProps) {
       <input {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={describedBy || undefined} />
       {hint && <p class="hint" id={`${id}-hint`}>{hint}</p>}
       {error && <p class="error" id={`${id}-error`}>{error}</p>}
+      {under}
     </div>
+  )
+}
+
+type PasswordFieldProps = {
+  autocomplete: 'new-password' | 'current-password'
+  label?: string; hint?: string; error?: string
+  name?: string; defaultValue?: string; value?: string
+  onInput?: FieldProps['onInput']
+}
+
+/** A password, hidden until asked for. `new-password` is for where one is chosen, and
+ * `current-password` for where it is typed to get in. */
+export function PasswordField(props: PasswordFieldProps) {
+  const [shown, setShown] = useState(false)
+  // The input's type is a union by `type`, which a choice between two does not fit.
+  const input = { label: 'סיסמה', dir: 'ltr', autocapitalize: 'none', spellcheck: false, ...props,
+    type: shown ? 'text' : 'password' } as FieldProps
+  return (
+    <Field {...input} under={
+      // The focus stays in the input, and with it the phone's keyboard.
+      <button type="button" class="link show-password" onMouseDown={e => e.preventDefault()} onClick={() => setShown(!shown)}>
+        {shown ? 'להסתיר את הסיסמה' : 'להציג את הסיסמה'}
+      </button>
+    } />
   )
 }
 

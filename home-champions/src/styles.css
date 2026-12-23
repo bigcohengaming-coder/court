@@ -157,6 +157,7 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
   cursor: pointer;
 }
 
+.show-password { display: block; padding-inline: 0; }
 .field { margin-block-end: 16px; }
 .field label { display: block; font-weight: 600; margin-block-end: 4px; }
 .field input, .field textarea {

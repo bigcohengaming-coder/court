@@ -2,7 +2,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { codeOf, messageFor } from '../errors'
-import { Button, Field } from '../ui'
+import { Button, Field, PasswordField } from '../ui'
 import { cleanUsername } from '../username'
 
 export type Values = Record<string, string>
@@ -97,9 +97,8 @@ export const UsernameField = ({ value, ...rest }: FieldProps) =>
   <Field name="username" label="שם משתמש" autocomplete="username" autocapitalize="none" spellcheck={false} dir="auto"
     hint="אותיות בעברית או באנגלית, וגם ספרות. לפחות 2." defaultValue={value} {...rest} />
 
-export const PasswordField = ({ value, ...rest }: FieldProps) =>
-  <Field name="password" label="סיסמה" type="password" autocomplete="new-password" dir="ltr"
-    hint="לפחות 8 תווים" defaultValue={value} {...rest} />
+export const NewPasswordField = ({ value, ...rest }: FieldProps) =>
+  <PasswordField name="password" autocomplete="new-password" hint="לפחות 8 תווים" defaultValue={value} {...rest} />
 
 export const CodeField = ({ value, ...rest }: FieldProps) =>
   <Field name="code" label="קוד ההצטרפות" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck={false}
@@ -108,11 +107,11 @@ export const CodeField = ({ value, ...rest }: FieldProps) =>
 export const EmailField = ({ value, ...rest }: FieldProps) =>
   <Field name="email" label="אימייל" type="email" autocomplete="email" dir="ltr" defaultValue={value} {...rest} />
 
-export const PinFields = ({ errors }: { errors: Errors }) => (
+export const PinFields = ({ value, errors }: { value?: string; errors: Errors }) => (
   <>
     <Field name="pin" label="קוד סודי להורים" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
-      hint="4 עד 6 ספרות, לאזור ההורים" error={errors.pin} />
+      hint="4 עד 6 ספרות, לאזור ההורים" defaultValue={value} error={errors.pin} />
     <Field name="again" label="שוב את הקוד הסודי" type="password" inputMode="numeric" autocomplete="off" maxLength={6}
-      error={errors.again} />
+      defaultValue={value} error={errors.again} />
   </>
 )
