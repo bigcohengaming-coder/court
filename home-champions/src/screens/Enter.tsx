@@ -1,10 +1,8 @@
 // The steps on the way into a home: a new user, then joining or opening; or signing in.
-// TODO(google): as much of the screens as src/api.ts needs. Still to come: Google's own button, also
-// at signing in, what became of the trip there (api.googleReturn), and api.lastUsername.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import { codeOf, messageFor } from '../errors'
-import type { GoogleAccount } from '../google'
+import type { GoogleAccount, GoogleReturn } from '../google'
 import type { State } from '../types'
 import { Button, Card, Field, PasswordField } from '../ui'
 import {
@@ -13,17 +11,74 @@ import {
 import { linkCode } from './Install'
 import { newHome } from './NewHome'
 
-export function WithGoogle() {
+const RETURNED = {
+  cancelled: 'לא בחרתם חשבון, והכניסה עם Google בוטלה. אפשר לנסות שוב.',
+  failed: 'לא הצלחנו להיכנס עם Google. בדקו את החיבור לאינטרנט ונסו שוב.'
+}
+
+// Google's own, whose colors and proportions are not to be changed.
+const GoogleLogo = () => (
+  <svg viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+)
+
+type WithGoogleProps = {
+  /** How the last trip there ended, if it brought nobody. */
+  returned: Exclude<GoogleReturn, 'ok'> | null
+  /** Called when it is old news. */
+  onPress: () => void
+}
+
+function WithGoogle({ returned, onPress }: WithGoogleProps) {
   const [error, setError] = useState<string>()
-  const go = () => {
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => {
+    // The back button may bring the page back just as it was left.
+    const back = () => setLeaving(false)
+    addEventListener('pageshow', back)
+    return () => removeEventListener('pageshow', back)
+  }, [])
+  useEffect(() => {
+    if (!leaving) return
+    // Where Google's page opens over the app, nothing says that it was closed.
+    const timer = setTimeout(() => setLeaving(false), 5_000)
+    return () => clearTimeout(timer)
+  }, [leaving])
+  const go = async () => {
+    if (leaving) return
+    onPress()
     setError(undefined)
-    api.signInWithGoogle().catch(e => setError(messageFor(codeOf(e))))
+    setLeaving(true)
+    try {
+      await api.signInWithGoogle()
+    } catch (e) {
+      setError(messageFor(codeOf(e)))
+      setLeaving(false)
+    }
   }
+  const said = error ?? (returned && RETURNED[returned])
+  return (
+    <>
+      {said && <p class="error" role="alert">{said}</p>}
+      <button type="button" class="google" aria-disabled={leaving} onClick={() => { void go() }}>
+        <GoogleLogo />
+        <span>{leaving ? 'רק רגע...' : 'להמשיך עם Google'}</span>
+      </button>
+    </>
+  )
+}
+
+export function NewUser(props: WithGoogleProps) {
   return (
     <>
       <h2>יצירת משתמש חדש</h2>
-      {error && <p class="error" role="alert">{error}</p>}
-      <div class="stack"><Button onClick={go}>להמשיך עם Google</Button></div>
+      <p>בוחרים את חשבון Google שלכם, וחוזרים לכאן כדי לבחור שם משתמש וסיסמה.</p>
+      <WithGoogle {...props} />
+      <p class="hint">לכל אחד בבית חשבון Google משלו.</p>
     </>
   )
 }
@@ -54,6 +109,7 @@ export function CreateUser({ account, done, onExisting }: CreateProps) {
   return (
     <>
       <h2>יצירת משתמש חדש</h2>
+      <p>נשאר רק לבחור שם משתמש וסיסמה.</p>
       <Form submit="ליצור משתמש" onSubmit={create}>
         {errors => <>
           <NameField value={account.name} error={errors.name} />
@@ -167,7 +223,7 @@ export function Open({ name, done }: InProps) {
 }
 
 /** `enter` signs in and goes on from there. */
-export function SignIn({ enter }: { enter: (username: string, password: string) => Promise<void> }) {
+export function SignIn({ enter, ...google }: WithGoogleProps & { enter: (username: string, password: string) => Promise<void> }) {
   async function signIn({ login, password }: Values): Promise<Errors | void> {
     const wrong: Errors = {}
     if (!filled(login)) wrong.login = 'צריך שם משתמש.'
@@ -185,11 +241,13 @@ export function SignIn({ enter }: { enter: (username: string, password: string) 
       <Form submit="כניסה" onSubmit={signIn}>
         {errors => <>
           <Field name="login" label="שם משתמש" autocomplete="username" autocapitalize="none" spellcheck={false} dir="auto"
-            error={errors.login} />
+            defaultValue={api.lastUsername() ?? ''} error={errors.login} />
           <PasswordField name="password" autocomplete="current-password" error={errors.password} />
         </>}
       </Form>
-      <p class="hint">שכחתם את הסיסמה? אחד ההורים יכול לקבוע חדשה באזור ההורים.</p>
+      <p class="or">או</p>
+      <WithGoogle {...google} />
+      <p class="hint">שכחתם את הסיסמה? נכנסים עם Google, או מבקשים מאחד ההורים לקבוע חדשה באזור ההורים.</p>
     </>
   )
 }

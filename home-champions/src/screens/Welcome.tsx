@@ -1,11 +1,11 @@
 // Everything before a home: which step to show, by who is signed in and what became of them.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
-import type { GoogleAccount } from '../google'
+import type { GoogleAccount, GoogleReturn } from '../google'
 import { signOut as leave } from '../push'
 import type { OutsideState } from '../types'
 import { Button, EmptyState } from '../ui'
-import { Choose, CreateUser, Join, Open, SignIn, WithGoogle } from './Enter'
+import { Choose, CreateUser, Join, NewUser, Open, SignIn } from './Enter'
 import { InstallButton, InstallSteps, linkCode, mustInstallFirst } from './Install'
 
 /** Whoever is signed in with Google, null if nobody is, undefined until it is known. Read again with
@@ -16,6 +16,18 @@ function useAccount(state: OutsideState) {
   useEffect(read, [state])
   useEffect(() => api.onAuthChange(read), [])
   return account
+}
+
+/** How a trip to Google ended that brought nobody, until `view` changes. */
+function useReturned(view: string) {
+  const [returned, setReturned] = useState<Exclude<GoogleReturn, 'ok'> | null>(null)
+  const before = useRef(view)
+  useEffect(() => { void api.googleReturn().then(how => { if (how && how !== 'ok') setReturned(how) }) }, [])
+  useEffect(() => {
+    if (view !== before.current) setReturned(null)
+    before.current = view
+  }, [view])
+  return { returned, onPress: () => setReturned(null) }
 }
 
 const VIEWS = ['start', 'new', 'choose', 'join', 'open', 'signin'] as const
@@ -87,6 +99,7 @@ type WelcomeProps = {
 export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
   const { view, go, replace, back } = useView()
   const account = useAccount(state)
+  const google = useReturned(view)
   // Set once the server has taken what was sent. Until a refresh succeeds, what shows is out of date.
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
@@ -204,7 +217,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
     return (
       <>
         {screen !== 'create' && screen !== 'choose' && <button type="button" class="link" onClick={back}>חזרה</button>}
-        {screen === 'new' && <WithGoogle />}
+        {screen === 'new' && <NewUser {...google} />}
         {screen === 'create' && (
           <CreateUser key={account!.id} account={account!} done={() => done()} onExisting={async username => {
             onExisting(username)
@@ -214,7 +227,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
         {screen === 'choose' && <Choose name={state.name ?? username!} onJoin={() => go('join')} onOpen={() => go('open')} />}
         {screen === 'join' && <Join name={state.name ?? username!} done={inHome} />}
         {screen === 'open' && <Open name={state.name ?? username!} done={inHome} />}
-        {screen === 'signin' && <SignIn enter={enter} />}
+        {screen === 'signin' && <SignIn enter={enter} {...google} />}
         {screen === 'create' && signedInAs(account!.email)}
         {username && screen !== 'signin' && signedInAs(username)}
       </>

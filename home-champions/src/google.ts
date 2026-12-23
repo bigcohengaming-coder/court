@@ -20,11 +20,13 @@ type Trip = {
   user: string | null
   /** The address that was left, which may have a join code in it. */
   from: string
+  /** The screen that was left (src/screens/Welcome.tsx). */
+  view?: string
 }
 
 /** Kept with the tab, and on the phone in case it is another window that comes back. */
 export function noteTrip(flow: string, user: string | null) {
-  const trip = JSON.stringify({ flow, user, from: location.pathname + location.search } satisfies Trip)
+  const trip = JSON.stringify({ flow, user, from: location.pathname + location.search, view: history.state?.view } satisfies Trip)
   localStorage.setItem(TRIP, trip)
   try { sessionStorage.setItem(TRIP, trip) } catch { /* then the phone's will do */ }
 }
@@ -49,15 +51,15 @@ export function readArrival(): Arrival | null {
   const query = new URLSearchParams(location.search), hash = new URLSearchParams(location.hash.slice(1))
   const said = (name: string) => query.get(name) ?? hash.get(name)
   const code = query.get('code'), error = said('error') ?? said('error_code')
-  if (!code && !error) return null
-  const trip = takeTrip()
+  // A session in the address is never the app's doing: it asks for a code.
+  if (!code && !error && !hash.has('access_token')) return null
+  const trip = code || error ? takeTrip() : null
   if (!trip) {
     for (const name of ['code', 'error', 'error_code', 'error_description']) query.delete(name)
-    // TODO(google): the hash too, once email-link.ts, which reads it after this, is gone.
-    history.replaceState(history.state, '', location.pathname + (query.size ? `?${query}` : '') + location.hash)
+    history.replaceState(history.state, '', location.pathname + (query.size ? `?${query}` : ''))
     return null
   }
-  history.replaceState(history.state, '', trip.from)
+  history.replaceState(trip.view ? { view: trip.view } : history.state, '', trip.from)
   if (code) return { trip, code }
   // Supabase says access_denied of its own refusals too, but then with a code of its own.
   return { trip, code: null, outcome: said('error') === 'access_denied' && !said('error_code') ? 'cancelled' : 'failed' }

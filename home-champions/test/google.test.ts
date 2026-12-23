@@ -238,7 +238,8 @@ test.each(['nobody', 'an anonymous user', 'dan, who signed in since'])(
   })
 
 test('an old link, or one that nobody here asked for, does nothing', async () => {
-  for (const address of ['/?code=0&join=ABCD2345', `/?join=ABCD2345&${DENIED}`]) {
+  for (const address of ['/?code=0&join=ABCD2345', `/?join=ABCD2345&${DENIED}`, `/?join=ABCD2345&${DENIED}#${DENIED}&sb=`,
+    `/?join=ABCD2345#${DENIED}`, '/?join=ABCD2345#access_token=a&refresh_token=b&type=signup']) {
     const { api, address: now } = await open(address)
     expect(now()).toBe('/?join=ABCD2345')
     expect(await api.googleReturn()).toBeNull()

@@ -57,7 +57,7 @@ const authError = (e: { message: string; status?: number; code?: string }) => {
   return known.code === 'UNKNOWN' && e.code ? new AppError(e.code) : known
 }
 
-// Read before anything is rendered, and before email-link.ts looks at the address.
+// Read before anything is rendered.
 const arrival = typeof location === 'undefined' ? null : readArrival()
 
 /** Stops where the form that was filled in would change the account that is there already. */

@@ -1,6 +1,6 @@
 // The SQL that README.md tells parents to paste, run as it is written there.
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { freshDb, makeHome, type Db } from './db'
@@ -25,19 +25,17 @@ afterEach(() => db.close())
 
 test('every snippet is one of the two that are tested here', () => { expect(snippets).toHaveLength(2) })
 
-/** Two members with passwords, as Supabase keeps them, and a parent who has not opened a home yet. */
+/** Two members with passwords, as Supabase keeps them, and somebody who has no username yet. */
 async function passwords() {
-  await db.sql('alter table auth.users add column encrypted_password text, add column email text')
+  await db.sql('alter table auth.users add column encrypted_password text')
   for (const username of ['mom', 'אבא']) await db.member(username)
-  await db.register(DAD)
-  await db.sql(`update auth.users set email = 'dad@home.example' where id = $1`, [DAD])
+  await db.register(randomUUID())
   await db.sql(`update auth.users set encrypted_password = 'old'`)
-  return () => db.sql(`select coalesce(a.username, u.email) as login, u.encrypted_password = extensions.crypt('new-password', u.encrypted_password) as fits
+  return () => db.sql(`select a.username as login, u.encrypted_password = extensions.crypt('new-password', u.encrypted_password) as fits
     from auth.users u left join public.accounts a on a.user_id = u.id where u.encrypted_password <> 'old'`)
 }
 
-const DAD = randomUUID()
-test.each([['mom', 'mom'], [' Mom ', 'mom'], ['אבא', 'אבא'], [' Dad@Home.example ', 'dad@home.example']])(
+test.each([['mom', 'mom'], [' Mom ', 'mom'], ['אבא', 'אבא']])(
   'the password snippet, for ״%s״, changes the password of that user only', async (typed, login) => {
     const changed = await passwords()
     expect(await db.sql(fill(forTable('auth.users'), typed, 'new-password'))).toEqual([{ login }])
@@ -52,16 +50,23 @@ test('the password snippet changes nothing for an unknown user or a short passwo
 })
 
 test('the guide names only what the app still has', () => {
-  for (const gone of ['קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
-  const app = ['Welcome', 'Enter', 'Email', 'Account'].map(f => read(`src/screens/${f}.tsx`)).join() +
+  for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
+  const app = ['Welcome', 'Enter', 'Account'].map(f => read(`src/screens/${f}.tsx`)).join() +
     read('src/parents/Members.tsx') + read('src/ui.tsx')
-  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'להמשיך',
-    // TODO(google): the guide still tells of the confirmation email.
+  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'להמשיך עם Google', 'ליצור משתמש',
     'לפתוח את הבית', 'לשתף את הקוד', 'להצטרף שוב', 'המשתמש שלי',
     'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית']) {
     expect(readme, name).toContain(name)
     expect(app, name).toContain(name)
   }
+})
+
+test('the guide says how Google is set up, and that every migration is run', () => {
+  expect(readme).toContain('https://console.cloud.google.com/auth/audience')
+  expect(readme).toContain('Test users')
+  expect(readme).toContain('לא לכבות את Confirm email')
+  const last = readdirSync(join(import.meta.dirname, '../supabase/migrations')).sort().at(-1)!
+  expect(readme).toContain(`עד \`${last}\``)
 })
 
 test('the PIN snippet sets a new PIN and clears the block', async () => {
