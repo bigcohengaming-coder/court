@@ -111,11 +111,36 @@ test('an address may make twenty users an hour, also at once', async () => {
   const all = await Promise.all(Array.from({ length: 25 }, () => make('here')))
   expect(all.filter(Boolean)).toHaveLength(20)
   expect(await make('there')).toBe(true)
-  await db.sql(`update public.create_attempts set at = at - interval '61 minutes'`)
+  await db.sql(`update public.address_attempts set at = at - interval '61 minutes'`)
   expect(await make('there')).toBe(true)
   // What no longer counts is not kept, whoever it was.
-  expect(await db.sql('select 1 from public.create_attempts')).toHaveLength(1)
+  expect(await db.sql('select 1 from public.address_attempts')).toHaveLength(1)
   expect(await make('here')).toBe(true)
+})
+
+test.each([['begin_sign_in_from', 30], ['begin_check', 60]])('%s: an address has %i in fifteen minutes, also at once', async (fn, most) => {
+  const from = (p_address_hash: string) => db.service(fn, { p_address_hash })
+  const all = await Promise.all(Array.from({ length: most + 5 }, () => from('here')))
+  expect(all.filter(Boolean)).toHaveLength(most)
+  expect(await from('there')).toBe(true)
+  // Each kind of call is counted by itself.
+  expect(await db.service('begin_create', { p_address_hash: 'here' })).toBe(true)
+  await db.sql(`update public.address_attempts set at = at - interval '14 minutes'`)
+  expect(await from('here')).toBe(false)
+  await db.sql(`update public.address_attempts set at = at - interval '2 minutes'`)
+  expect(await from('here')).toBe(true)
+  // The hour of begin_create is not over.
+  expect(await db.sql(`select 1 from public.address_attempts where action = 'create'`)).toHaveLength(1)
+})
+
+test('a sign-in that worked still counts for its address', async () => {
+  await db.member('noa')
+  for (let i = 0; i < 30; i++) {
+    expect(await db.service('begin_sign_in_from', { p_address_hash: 'here' })).toBe(true)
+    await begin('noa')
+    await db.service('sign_in_ok', { p_username: 'noa' })
+  }
+  expect(await db.service('begin_sign_in_from', { p_address_hash: 'here' })).toBe(false)
 })
 
 // ------------------------------------------------------------------------- opening a home
@@ -175,12 +200,17 @@ test('a removed member who joins again is the same member, with coins and histor
   await db.sql('delete from public.notifications')
   expect(await join(noa, join_code, 'נועה כ')).toEqual({ ok: true })
   expect(await state(noa)).toMatchObject({ me: { status: 'pending' } })
-  expect((await state(owner)).members.filter((m: any) => m.status === 'pending')).toMatchObject([{ id: noa.memberId, name: 'נועה כ' }])
-  expect(await db.sql('select member_id, kind from public.notifications')).toEqual([{ member_id: owner.memberId, kind: 'approval' }])
+  expect((await state(owner)).members.filter((m: any) => m.status === 'pending')).toMatchObject([{ id: noa.memberId, name: 'נועה' }])
+  // Under the name that the home knows.
+  expect(await db.sql('select member_id, kind, body from public.notifications')).toEqual([
+    { member_id: owner.memberId, kind: 'approval', body: 'נועה מחכה לאישור כדי להצטרף לבית' }])
+  // Their coins are in the backup meanwhile, and so are they.
+  expect((await owner.rpc('export_household')).members).toContainEqual(
+    { id: noa.memberId, name: 'נועה', role: 'child', gender: 'female', status: 'pending' })
 
   await owner.rpc('decide_member', { p_member_id: noa.memberId, p_approve: true, p_role: 'child', p_gender: 'female' })
   const s = await state(noa)
-  expect(s.me).toMatchObject({ id: noa.memberId, name: 'נועה כ', role: 'child', status: 'active' })
+  expect(s.me).toMatchObject({ id: noa.memberId, name: 'נועה', role: 'child', status: 'active' })
   expect(s.balances.personal[noa.memberId]).toBe(45)
   expect(await db.sql('select 1 from public.members where user_id = $1', [noa.id])).toHaveLength(1)
 })
@@ -188,12 +218,14 @@ test('a removed member who joins again is the same member, with coins and histor
 test('someone turned down asks again in the same row', async () => {
   const { owner, join_code } = await makeHome(db, [])
   const u = await db.member()
-  await join(u, join_code)
+  await join(u, join_code, 'נ')
   const [{ id }] = await db.sql('select id from public.members where user_id = $1', [u.id])
   await owner.rpc('decide_member', { p_member_id: id, p_approve: false, p_role: null })
   expect((await state(u)).me).toEqual({ status: 'rejected' })
   expect(await join(u, join_code)).toEqual({ ok: true })
-  expect(await db.sql('select id, status from public.members where user_id = $1', [u.id])).toEqual([{ id, status: 'pending' }])
+  // Never having been in, they may still correct the name.
+  expect(await db.sql('select id, status, name from public.members where user_id = $1', [u.id])).toEqual([{ id, status: 'pending', name: 'נועה' }])
+  expect((await owner.rpc('export_household')).members).toHaveLength(1)
 })
 
 test('a former member who is turned down stays a former member, whom the owner still sees', async () => {
@@ -302,6 +334,8 @@ test('what the account function uses is closed to users', async () => {
     ['begin_sign_in', { p_username: 'x1' }, `'x1'`],
     ['sign_in_ok', { p_username: 'x1' }, `'x1'`],
     ['begin_create', { p_address_hash: 'x' }, `'x'`],
+    ['begin_sign_in_from', { p_address_hash: 'x' }, `'x'`],
+    ['begin_check', { p_address_hash: 'x' }, `'x'`],
     ['username_free', { p_username: 'x1' }, `'x1'`]
   ] as const) {
     await expect(owner.rpc(fn, args)).rejects.toThrow('permission denied')

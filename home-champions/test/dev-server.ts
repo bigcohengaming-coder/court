@@ -57,6 +57,9 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       return { access_token: `dev-${account!.userId}`, refresh_token: email }
     },
     async setPassword(id, password) { accountOf(id)![1].password = password },
+    now: () => performance.now(),
+    // Nobody is guessing usernames here.
+    sleep: async () => {},
     log: line => console.error(line)
   }
   const streams = new Map<ServerResponse, string>()

@@ -32,10 +32,15 @@ Deno.serve(request => {
     createUser: async (email, password) =>
       dataOf(await service.auth.admin.createUser({ email, password, email_confirm: true })).user!.id,
     deleteUser: async id => dataOf(await service.auth.admin.deleteUser(id)),
-    emailOf: async id => dataOf(await service.auth.admin.getUserById(id)).user?.email ?? null,
+    async emailOf(id) {
+      const answer = await service.auth.admin.getUserById(id)
+      return answer.error?.code === 'user_not_found' ? null : dataOf(answer).user?.email ?? null
+    },
     signIn: async (email, password) =>
       dataOf(await clientFor(publishableKey(env)).auth.signInWithPassword({ email, password })).session!,
     setPassword: async (id, password) => dataOf(await service.auth.admin.updateUserById(id, { password })),
+    now: () => performance.now(),
+    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     log: line => console.error(line)
   }, secret)
 })

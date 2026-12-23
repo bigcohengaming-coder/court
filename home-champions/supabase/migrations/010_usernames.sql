@@ -19,15 +19,16 @@ create table public.sign_in_attempts (
 create index sign_in_attempts_by_username on public.sign_in_attempts (username);
 create index sign_in_attempts_by_time on public.sign_in_attempts (at);
 
--- New users, by a hash of the network address they were asked for from.
-create table public.create_attempts (
+-- Calls to the function, by what they ask for and a hash of the network address they come from.
+create table public.address_attempts (
+  action text not null,
   address_hash text not null,
   at timestamptz not null default now()
 );
-create index create_attempts_by_address on public.create_attempts (address_hash);
-create index create_attempts_by_time on public.create_attempts (at);
+create index address_attempts_by_address on public.address_attempts (action, address_hash);
+create index address_attempts_by_time on public.address_attempts (action, at);
 
-select app.close_table(t) from unnest(array['accounts', 'sign_in_attempts', 'create_attempts']) t;
+select app.close_table(t) from unnest(array['accounts', 'sign_in_attempts', 'address_attempts']) t;
 
 ---------------------------------------------------------------------------- usernames
 
@@ -91,26 +92,49 @@ begin
   delete from public.sign_in_attempts where username = app.clean_username(p_username);
 end $$;
 
--- Counts a new user. False when the address has made its twenty in the last hour.
-create function public.begin_create(p_address_hash text)
-returns boolean language plpgsql security definer set search_path = '' as $$
+-- Counts a call. False when the address has made its share of them within the time.
+create function app.count_call(action text, address_hash text, most int, within interval)
+returns boolean language plpgsql set search_path = '' as $$
 begin
-  perform pg_advisory_xact_lock(hashtextextended(p_address_hash, 3));
-  delete from public.create_attempts where ctid in (
-    select ctid from public.create_attempts where at <= now() - interval '1 hour' for update skip locked);
-  if (select count(*) >= 20 from public.create_attempts x
-      where x.address_hash = p_address_hash and x.at > now() - interval '1 hour') then
+  perform pg_advisory_xact_lock(hashtextextended(count_call.action || ' ' || count_call.address_hash, 3));
+  delete from public.address_attempts where ctid in (
+    select x.ctid from public.address_attempts x
+    where x.action = count_call.action and x.at <= now() - count_call.within for update skip locked);
+  if (select count(*) >= count_call.most from public.address_attempts x
+      where x.action = count_call.action and x.address_hash = count_call.address_hash
+        and x.at > now() - count_call.within) then
     return false;
   end if;
-  insert into public.create_attempts (address_hash) values (p_address_hash);
+  insert into public.address_attempts (action, address_hash) values (count_call.action, count_call.address_hash);
   return true;
 end $$;
 
+-- A new user.
+create function public.begin_create(p_address_hash text)
+returns boolean language sql security definer set search_path = '' as $$
+  select app.count_call('create', p_address_hash, 20, interval '1 hour')
+$$;
+
+-- A sign-in, whether it works or not: all of them reach Supabase from the function, and share one
+-- limit there. A family behind one router fits.
+create function public.begin_sign_in_from(p_address_hash text)
+returns boolean language sql security definer set search_path = '' as $$
+  select app.count_call('sign_in', p_address_hash, 30, interval '15 minutes')
+$$;
+
+-- A question whether a username is free.
+create function public.begin_check(p_address_hash text)
+returns boolean language sql security definer set search_path = '' as $$
+  select app.count_call('check', p_address_hash, 60, interval '15 minutes')
+$$;
+
 revoke execute on function public.claim_username(uuid, text), public.username_free(text),
-  public.begin_sign_in(text), public.sign_in_ok(text), public.begin_create(text)
+  public.begin_sign_in(text), public.sign_in_ok(text), public.begin_create(text),
+  public.begin_sign_in_from(text), public.begin_check(text)
   from public, anon, authenticated, service_role;
 grant execute on function public.claim_username(uuid, text), public.username_free(text),
-  public.begin_sign_in(text), public.sign_in_ok(text), public.begin_create(text)
+  public.begin_sign_in(text), public.sign_in_ok(text), public.begin_create(text),
+  public.begin_sign_in_from(text), public.begin_check(text)
   to service_role;
 
 ---------------------------------------------------------------------------- opening and joining
@@ -163,6 +187,7 @@ create or replace function public.join_household(p_code text, p_name text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   member_name text;
+  known_as text;
   h public.households;
 begin
   perform app.require_newcomer();
@@ -181,18 +206,20 @@ begin
   end if;
 
   -- Of several old rows, one that was let in, which is the one with a history. It keeps its role
-  -- and gender until the owner decides again.
-  update public.members set status = 'pending', name = member_name
+  -- and gender until the owner decides again, and the name that the home knows.
+  update public.members set status = 'pending', name = case when role is null then member_name else name end
   where id = (select m.id from public.members m
               where m.household_id = h.id and m.user_id = auth.uid() and m.status in ('removed', 'rejected')
-              order by (m.role is not null) desc, m.created_at desc limit 1);
+              order by (m.role is not null) desc, m.created_at desc limit 1)
+  returning name into known_as;
   if not found then
     insert into public.members (household_id, user_id, name, status)
-    values (h.id, auth.uid(), member_name, 'pending');
+    values (h.id, auth.uid(), member_name, 'pending')
+    returning name into known_as;
   end if;
 
   perform app.notify(array[h.owner_member_id], 'approval',
-    'בקשת הצטרפות', member_name || ' מחכה לאישור כדי להצטרף לבית');
+    'בקשת הצטרפות', known_as || ' מחכה לאישור כדי להצטרף לבית');
   perform app.touch(h.id);
   return jsonb_build_object('ok', true);
 end $$;
@@ -293,4 +320,103 @@ begin
         -- Someone removed before being let in has no role, and is not one of these.
         and (x.status = 'pending' or (x.status = 'removed' and x.role is not null)))))
   ) || own || app.state_extra(m);
+end $$;
+
+---------------------------------------------------------------------------- backup
+
+-- As in 008, except that a former member who waits to come back stays in it, as their coins do.
+-- Only those who were never let in have no role.
+create or replace function public.export_household() returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  m public.members := app.require_parent();
+  home uuid := m.household_id;
+begin
+  return (
+    select jsonb_build_object(
+      'exportedAt', now(),
+      'household', jsonb_build_object('name', h.name,
+        'remindOpenAt', to_char(h.remind_open_at, 'HH24:MI'),
+        'remindMineAt', to_char(h.remind_mine_at, 'HH24:MI')),
+      -- Every column by name, so that one added later is not exported by accident.
+      'members', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', x.id,
+          'name', x.name,
+          'role', x.role,
+          'gender', x.gender,
+          'status', x.status) order by x.created_at)
+        from public.members x where x.household_id = home and x.role is not null), '[]'::jsonb),
+      'chores', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', x.id,
+          'name', x.name,
+          'icon', x.icon,
+          'category', x.category,
+          'personal_value', x.personal_value,
+          'group_value', x.group_value,
+          'buyout_price', x.buyout_price,
+          'recurrence', x.recurrence,
+          'weekdays', x.weekdays,
+          'archived', x.archived,
+          'once_since', x.once_since) order by x.name, x.id)
+        from public.chores x where x.household_id = home), '[]'::jsonb),
+      'tasks', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', x.id,
+          'chore_id', x.chore_id,
+          'name', x.name,
+          'icon', x.icon,
+          'category', x.category,
+          'personal_value', x.personal_value,
+          'group_value', x.group_value,
+          'buyout_price', x.buyout_price,
+          'status', x.status,
+          'assignee_id', x.assignee_id,
+          'assigned_by_parent', x.assigned_by_parent,
+          'submitted_at', x.submitted_at,
+          'note', x.note,
+          'created_on', x.created_on,
+          'created_at', x.created_at,
+          'done_at', x.done_at,
+          'counted_week', x.counted_week) order by x.created_at)
+        from public.tasks x where x.household_id = home), '[]'::jsonb),
+      'ledger', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', x.id,
+          'wallet', x.wallet,
+          'member_id', x.member_id,
+          'amount', x.amount,
+          'kind', x.kind,
+          'task_id', x.task_id,
+          'purchase_id', x.purchase_id,
+          'week_start', x.week_start,
+          'created_at', x.created_at) order by x.created_at)
+        from public.ledger x where x.household_id = home), '[]'::jsonb),
+      'prizes', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', x.id,
+          'name', x.name,
+          'icon', x.icon,
+          'kind', x.kind,
+          'price', x.price,
+          'archived', x.archived) order by x.name, x.id)
+        from public.prizes x where x.household_id = home), '[]'::jsonb),
+      'purchases', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', x.id,
+          'prize_id', x.prize_id,
+          'name', x.name,
+          'icon', x.icon,
+          'kind', x.kind,
+          'price', x.price,
+          'requested_by', x.requested_by,
+          'status', x.status,
+          'created_at', x.created_at,
+          'given_at', x.given_at) order by x.created_at)
+        from public.purchases x where x.household_id = home), '[]'::jsonb),
+      'votes', coalesce((select jsonb_agg(jsonb_build_object(
+          'purchase_id', x.purchase_id,
+          'member_id', x.member_id))
+        from public.purchase_votes x join public.purchases p on p.id = x.purchase_id where p.household_id = home), '[]'::jsonb),
+      'titles', coalesce((select jsonb_agg(jsonb_build_object(
+          'week_start', x.week_start,
+          'category', x.category,
+          'member_id', x.member_id,
+          'gender', x.gender) order by x.week_start, x.category)
+        from public.titles x where x.household_id = home), '[]'::jsonb))
+    from public.households h where h.id = home);
 end $$;
