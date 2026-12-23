@@ -4,7 +4,7 @@ import { signOut } from '../push'
 import type { ActiveState } from '../types'
 import { Button, Card, ConfirmDialog, Section } from '../ui'
 
-export function Account({ username }: Pick<ActiveState, 'username'>) {
+export function Account({ username, me }: Pick<ActiveState, 'username' | 'me'>) {
   const [asking, setAsking] = useState(false)
   return (
     <Section title="המשתמש שלי">
@@ -18,7 +18,9 @@ export function Account({ username }: Pick<ActiveState, 'username'>) {
           return { ok: true, value: null }
         }}>
         <p>כדי לחזור צריך את שם המשתמש, <strong class="username"><bdi>{username}</bdi></strong>, ואת הסיסמה.</p>
-        <p>לא זוכרים את הסיסמה? לפני שמתנתקים, מבקשים מאחד ההורים לקבוע חדשה.</p>
+        <p>לא זוכרים את הסיסמה? לפני שמתנתקים, {me.role === 'parent'
+          ? 'קובעים חדשה בלשונית ״הורים״, בחלק ״בני הבית״.'
+          : 'מבקשים מאחד ההורים לקבוע חדשה.'}</p>
         <p>ההתראות בטלפון הזה ייפסקו.</p>
       </ConfirmDialog>
     </Section>

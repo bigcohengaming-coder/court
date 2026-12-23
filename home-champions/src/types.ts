@@ -99,5 +99,5 @@ export const isActive = (s: State): s is ActiveState => s.me?.status === 'active
 /** BUSY: an identical call was still running, so this one was dropped.
  * `seen`: the state was loaded after the failure, so what shows is what the call did, if anything. */
 export type ActResult = { ok: true; value: unknown } | { ok: false; code: string; seen?: boolean }
-/** quiet: no toast on failure, for a form that says what went wrong itself. */
-export type Act = (name: string, args?: Record<string, unknown>, opts?: { quiet?: boolean }) => Promise<ActResult>
+/** quiet: no toast on failure, or on those it picks, for a form that says what went wrong itself. */
+export type Act = (name: string, args?: Record<string, unknown>, opts?: { quiet?: boolean | ((code: string) => boolean) }) => Promise<ActResult>

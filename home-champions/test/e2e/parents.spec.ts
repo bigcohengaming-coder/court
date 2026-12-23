@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page } from '@playwright/test'
 import { enter, leave, makeHome, PASSWORD, signIn, type Person } from './home.ts'
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
@@ -366,9 +366,20 @@ async function tryToEnter(page: Page, username: string, password: string) {
   await enter(page, username, password)
 }
 
+/** Another phone, on which that user is signed in. */
+async function otherPhone(browser: Browser, username: string) {
+  const phone = await (await browser.newContext()).newPage()
+  await phone.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }) })
+  await tryToEnter(phone, username, PASSWORD)
+  await expect(phone.getByRole('heading', { name: /שלום/ })).toBeVisible()
+  return phone
+}
+const backTo = (phone: Page) => phone.evaluate(() => dispatchEvent(new Event('focus')))
+
 test('any parent sets a new password, and only it works from then on', async ({ page, request, browser }) => {
   const home = await makeHome(request, [])
   await home.admit(await home.member('noa', PASSWORD), 'נועה')
+  const phone = await otherPhone(browser, 'noa')
   const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
   await dad.rpc('parent_unlock', { p_pin: '1234' })
   await open(page, dad)
@@ -376,6 +387,7 @@ test('any parent sets a new password, and only it works from then on', async ({ 
   await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await expect(dialog(page)).toContainText('שם המשתמש: noa')
   await expect(dialog(page)).toContainText('למסור')
+  await expect(dialog(page)).toContainText('בכל טלפון')
   const password = dialog(page).getByLabel('סיסמה')
   await expect(password).toHaveAttribute('autocomplete', 'new-password')
   const save = dialog(page).getByRole('button', { name: 'להחליף סיסמה' })
@@ -393,28 +405,72 @@ test('any parent sets a new password, and only it works from then on', async ({ 
   await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await expect(password).toHaveValue('')
 
-  const phone = await (await browser.newContext()).newPage()
-  await phone.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }) })
-  await tryToEnter(phone, 'noa', PASSWORD)
+  // The phone that was signed in is signed out, and takes only the new one.
+  await backTo(phone)
+  await phone.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await enter(phone, 'noa', PASSWORD)
   await expect(phone.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
   await enter(phone, 'noa', NEW)
   await expect(phone.getByRole('heading', { name: /שלום/ })).toContainText('נועה')
   await phone.context().close()
 })
 
-test('a parent sets a new password for themselves, and stays signed in', async ({ page, request }) => {
+test('a parent sets a new password for themselves, and stays signed in on this phone only', async ({ page, request, browser }) => {
   const home = await makeHome(request, [])
   const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
+  const phone = await otherPhone(browser, 'dad')
   await dad.rpc('parent_unlock', { p_pin: '1234' })
   await open(page, dad)
   await page.waitForTimeout(700)
   await card(page, 'אבא').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await expect(dialog(page)).not.toContainText('למסור')
+  await expect(dialog(page)).toContainText('בכל טלפון')
   await dialog(page).getByLabel('סיסמה').fill(NEW)
   await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
   await expect(dialog(page)).toContainText('הסיסמה הוחלפה')
   await dialog(page).getByRole('button', { name: 'סגירה' }).click()
   await expect(card(page, 'אבא')).toBeVisible()
+  // The area opens as before, with what the server says.
+  await card(page, 'אבא').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await dialog(page).getByLabel('סיסמה').fill(PASSWORD)
+  await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
+  await expect(dialog(page)).toContainText('הסיסמה הוחלפה')
+  await backTo(phone)
+  await expect(phone.getByRole('button', { name: 'כבר יש לי משתמש' })).toBeVisible()
+  await phone.context().close()
+})
+
+test('a parent whose own new password was set, but not signed in with, signs in with it', async ({ page, request }) => {
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'standalone', { get: () => true }) })
+  const home = await makeHome(request, [])
+  const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
+  await dad.rpc('parent_unlock', { p_pin: '1234' })
+  await open(page, dad)
+  await page.route('**/functions/v1/account', route =>
+    route.request().postDataJSON().action === 'sign_in' ? route.abort('internetdisconnected') : route.fallback())
+  await page.waitForTimeout(700)
+  await card(page, 'אבא').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await dialog(page).getByLabel('סיסמה').fill(NEW)
+  await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
+  // Here the session ends at once, and the screen with it; the new password is then what is asked for.
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await expect(page.getByText('אין חיבור לאינטרנט')).toHaveCount(0)
+  await page.unroute('**/functions/v1/account')
+  await enter(page, 'dad', NEW)
+  await expect(tab(page)).toBeVisible()
+})
+
+test('a password that the server finds weak is said once, at the field', async ({ page, request }) => {
+  const home = await makeHome(request, ['נועה'])
+  await open(page, home.owner)
+  await page.route('**/functions/v1/account', route => route.fulfill({ json: { error: 'weak_password' } }))
+  await page.waitForTimeout(700)
+  await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await dialog(page).getByLabel('סיסמה').fill(NEW)
+  await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
+  await expect(dialog(page).getByLabel('סיסמה')).toHaveAccessibleDescription(/הסיסמה חלשה מדי/)
+  // Now, not once a toast has gone.
+  expect(await page.getByText('הסיסמה חלשה מדי').count()).toBe(1)
 })
 
 test('a new password in a locked area asks for the PIN, and then goes on', async ({ page, request }) => {
@@ -447,6 +503,9 @@ for (const role of ['child', 'parent'] as const) {
     await mine.getByRole('button', { name: 'התנתקות' }).click()
     await expect(dialog(page)).toContainText('שם המשתמש')
     await expect(dialog(page)).toContainText('הסיסמה')
+    // A parent needs nobody else for a new one.
+    await expect(dialog(page)).toContainText(role === 'child' ? 'מבקשים מאחד ההורים' : 'בני הבית')
+    if (role === 'parent') await expect(dialog(page)).not.toContainText('מאחד ההורים')
     await dialog(page).getByRole('button', { name: 'חזרה' }).click()
     await expect(dialog(page)).toBeHidden()
     await expect(mine).toBeVisible()

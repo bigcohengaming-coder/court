@@ -29,17 +29,28 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
   // Off until /test/confirmation, which makes sign-up behave as with Supabase's "Confirm email".
   let confirmation: { mailError?: string } | null = null
   const outbox: { email: string; redirectTo: string }[] = []
+  // A new password ends the user's sessions, as it does with Supabase. There they last until the
+  // phone needs a new token, an hour at most; here they end at once.
+  const resets = new Map<string, number>()
+  /** Names a user's session: the user's id, with a number after the first new password. */
+  const sessionOf = (userId: string) => resets.has(userId) ? `${userId}.${resets.get(userId)}` : userId
   const accountOf = (userId: string) => [...accounts].find(([, a]) => a.userId === userId)
   const as = (userId: string) => {
     const email = accountOf(userId)?.[0]
     return db.asUser(userId, email ? { email } : {})
+  }
+  /** The user of a session, unless it has ended. */
+  const signedIn = (session: string) => {
+    const [userId] = session.split('.')
+    if (session !== sessionOf(userId)) throw Object.assign(new Error('NOT_ALLOWED'), { status: 401 })
+    return as(userId)
   }
 
   // For the real account function: what Supabase's admin calls and sign-in do.
   const refuse = (code: string) => { throw Object.assign(new Error(code), { code }) }
   const accountDeps: Deps = {
     rpc: db.service,
-    rpcAs: async (token, name, args) => as(token.replace('dev-', '')).rpc(name, args),
+    rpcAs: async (token, name, args) => signedIn(token.replace('dev-', '')).rpc(name, args),
     async createUser(email, password) {
       const userId = randomUUID()
       await db.register(userId)
@@ -54,9 +65,12 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
     async signIn(email, password) {
       const account = accounts.get(email)
       if (account?.password !== password) refuse('invalid_credentials')
-      return { access_token: `dev-${account!.userId}`, refresh_token: email }
+      return { access_token: `dev-${sessionOf(account!.userId)}`, refresh_token: email }
     },
-    async setPassword(id, password) { accountOf(id)![1].password = password },
+    async setPassword(id, password) {
+      accountOf(id)![1].password = password
+      resets.set(id, (resets.get(id) ?? 0) + 1)
+    },
     now: () => performance.now(),
     // Nobody is guessing usernames here.
     sleep: async () => {},
@@ -89,9 +103,9 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
     const body = JSON.parse(await readText(req) || '{}')
 
     if (path.pathname.startsWith('/rpc/')) {
-      const id = req.headers['x-dev-user'] as string | undefined
-      if (!id) return send(res, 400, { message: 'permission denied: signed out' })
-      return send(res, 200, await as(id).rpc(path.pathname.slice('/rpc/'.length), body))
+      const session = req.headers['x-dev-user'] as string | undefined
+      if (!session) return send(res, 400, { message: 'permission denied: signed out' })
+      return send(res, 200, await signedIn(session).rpc(path.pathname.slice('/rpc/'.length), body))
     }
     if (path.pathname === '/auth') {
       const { action, email, password, redirectTo } = body
@@ -115,7 +129,7 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       }
       if (account?.password !== password) return refuse('invalid_credentials')
       if (!account!.confirmed) return refuse('email_not_confirmed')
-      return send(res, 200, { userId: account!.userId })
+      return send(res, 200, { userId: sessionOf(account!.userId) })
     }
     if (path.pathname === '/test/confirmation') {
       confirmation = { mailError: body.mailError }
@@ -134,6 +148,7 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       await db.sql(`truncate ${tables.map(t => t.name).join(', ')} cascade`)
       await db.sql('update app.push_config set vapid_public = null, vapid_private = null, function_url = null')
       accounts.clear()
+      resets.clear()
       confirmation = null
       outbox.length = 0
       return send(res, 200, null)
@@ -155,7 +170,7 @@ export async function startDevServer({ port = 8787, pgUrl }: { port?: number; pg
       })
       return res.end()
     }
-    handle(req, res, new URL(req.url!, `http://${host}`)).catch(e => send(res, 400, { message: e.message }))
+    handle(req, res, new URL(req.url!, `http://${host}`)).catch(e => send(res, e.status ?? 400, { message: e.message }))
   })
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve))
 

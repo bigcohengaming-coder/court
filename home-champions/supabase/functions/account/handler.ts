@@ -15,6 +15,7 @@ export type Deps = {
   /** Null when there is no such user. */
   emailOf(id: string): Promise<string | null>
   signIn(email: string, password: string): Promise<Tokens>
+  /** Supabase also ends every session of the user. */
   setPassword(id: string, password: string): Promise<unknown>
   /** Milliseconds, from any starting point. */
   now(): number
@@ -158,7 +159,10 @@ async function resetPassword({ body: { memberId, password }, headers, deps }: Ca
   const token = headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1]
   if (!token || !UUID.test(memberId)) throw refuse('NOT_ALLOWED')
   checkPassword(password)
-  await deps.setPassword(await deps.rpcAs(token, 'check_password_reset', { p_member_id: memberId }), password)
+  const id = await deps.rpcAs(token, 'check_password_reset', { p_member_id: memberId })
+  await deps.setPassword(id, password)
+  await deps.rpc('password_was_reset', { p_user_id: id })
+    .catch(e => deps.log(`reset_password: the notifications were not ended: ${e.message}`))
   return OK
 }
 

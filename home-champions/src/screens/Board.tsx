@@ -150,7 +150,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
       )}
 
       <PushSetting push={push} vapidKey={vapidKey} />
-      <Account username={state.username} />
+      <Account username={state.username} me={state.me} />
 
       <ConfirmDialog open={buyout !== undefined} title="שההורה יעשה את זה?" confirm="לבקש מההורים"
         onClose={() => setBuying(null)} onConfirm={() => act('request_buyout', { p_task_id: buyout!.id })}>

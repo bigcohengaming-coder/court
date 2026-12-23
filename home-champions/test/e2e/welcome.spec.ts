@@ -280,6 +280,8 @@ test('an email account with no home finishes opening it, after signing in', asyn
   await emailAccount(request)
   await page.goto('/')
   await button(page, 'כבר יש לי משתמש').click()
+  // The username they chose is not theirs before there is a home.
+  await expect(page.getByLabel('שם משתמש או אימייל')).toHaveAccessibleDescription(/עוד לא סיימתם לפתוח אותו.*עם האימייל/)
   await enter(page, 'mom@example.com', 'wrong-password')
   await expect(page.getByRole('alert')).toHaveText('שם המשתמש, האימייל או הסיסמה לא נכונים.')
   await enter(page, 'mom@example.com')

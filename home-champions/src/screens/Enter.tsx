@@ -327,7 +327,7 @@ export function SignIn({ enter, sent, checking, onCheck, onBack }: Checking & {
         <Form submit="כניסה" onSubmit={signIn}>
           {errors => <>
             <Field name="login" label="שם משתמש או אימייל" autocomplete="username" autocapitalize="none" spellcheck={false} dir="auto"
-              hint="אימייל מתאים רק להורה שפתח את הבית." error={errors.login} />
+              hint="האימייל הוא רק להורה שפותח את הבית. אם עוד לא סיימתם לפתוח אותו, נכנסים עם האימייל ולא עם שם המשתמש." error={errors.login} />
             <PasswordField name="password" autocomplete="current-password" error={errors.password} />
           </>}
         </Form>

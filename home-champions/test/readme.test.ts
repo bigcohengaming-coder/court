@@ -1,4 +1,5 @@
 // The SQL that README.md tells parents to paste, run as it is written there.
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
@@ -24,23 +25,26 @@ afterEach(() => db.close())
 
 test('every snippet is one of the two that are tested here', () => { expect(snippets).toHaveLength(2) })
 
-/** Two members with passwords, as Supabase keeps them. */
+/** Two members with passwords, as Supabase keeps them, and a parent who has not opened a home yet. */
 async function passwords() {
-  await db.sql('alter table auth.users add column encrypted_password text')
+  await db.sql('alter table auth.users add column encrypted_password text, add column email text')
   for (const username of ['mom', 'אבא']) await db.member(username)
+  await db.register(DAD)
+  await db.sql(`update auth.users set email = 'dad@home.example' where id = $1`, [DAD])
   await db.sql(`update auth.users set encrypted_password = 'old'`)
-  return () => db.sql(`select a.username, u.encrypted_password = extensions.crypt('new-password', u.encrypted_password) as fits
-    from auth.users u join public.accounts a on a.user_id = u.id where u.encrypted_password <> 'old'`)
+  return () => db.sql(`select coalesce(a.username, u.email) as login, u.encrypted_password = extensions.crypt('new-password', u.encrypted_password) as fits
+    from auth.users u left join public.accounts a on a.user_id = u.id where u.encrypted_password <> 'old'`)
 }
 
-test.each([['mom', 'mom'], [' Mom ', 'mom'], ['אבא', 'אבא']])(
-  'the password snippet, for ״%s״, changes the password of that user only', async (typed, username) => {
+const DAD = randomUUID()
+test.each([['mom', 'mom'], [' Mom ', 'mom'], ['אבא', 'אבא'], [' Dad@Home.example ', 'dad@home.example']])(
+  'the password snippet, for ״%s״, changes the password of that user only', async (typed, login) => {
     const changed = await passwords()
-    expect(await db.sql(fill(forTable('auth.users'), typed, 'new-password'))).toEqual([{ username }])
-    expect(await changed()).toEqual([{ username, fits: true }])
+    expect(await db.sql(fill(forTable('auth.users'), typed, 'new-password'))).toEqual([{ login }])
+    expect(await changed()).toEqual([{ login, fits: true }])
   })
 
-test('the password snippet changes nothing for an unknown username or a short password', async () => {
+test('the password snippet changes nothing for an unknown user or a short password', async () => {
   const changed = await passwords()
   expect(await db.sql(fill(forTable('auth.users'), 'dad', 'new-password'))).toEqual([])
   expect(await db.sql(fill(forTable('auth.users'), 'mom', '1234567'))).toEqual([])

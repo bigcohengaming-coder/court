@@ -301,6 +301,20 @@ test('a child, a locked parent and a parent of another home may not', async () =
   await expect(check(owner, noa.memberId)).rejects.toThrow('PARENT_LOCKED')
 })
 
+test('a new password ends the notifications on every phone of that user, and on no other', async () => {
+  const { owner, kids: [noa] } = await makeHome(db, ['נועה'])
+  const on = (u: User, phone: string) =>
+    u.rpc('save_push_subscription', { p: { endpoint: `https://push.example/${phone}`, p256dh: 'k', auth: 'a' } })
+  await on(noa, 'noa1')
+  await on(noa, 'noa2')
+  await on(owner, 'mom')
+  // Asking whether one may be set changes nothing yet.
+  await check(owner, noa.memberId)
+  expect(await db.sql('select 1 from public.push_subscriptions')).toHaveLength(3)
+  await db.service('password_was_reset', { p_user_id: noa.id })
+  expect(await db.sql('select endpoint from public.push_subscriptions')).toEqual([{ endpoint: 'https://push.example/mom' }])
+})
+
 test('nor for someone who is waiting, turned down, removed or unknown', async () => {
   const { owner, kids: [noa], join_code } = await makeHome(db, ['נועה'])
   const dan = await db.member()
@@ -336,7 +350,8 @@ test('what the account function uses is closed to users', async () => {
     ['begin_create', { p_address_hash: 'x' }, `'x'`],
     ['begin_sign_in_from', { p_address_hash: 'x' }, `'x'`],
     ['begin_check', { p_address_hash: 'x' }, `'x'`],
-    ['username_free', { p_username: 'x1' }, `'x1'`]
+    ['username_free', { p_username: 'x1' }, `'x1'`],
+    ['password_was_reset', { p_user_id: owner.id }, `'${owner.id}'`]
   ] as const) {
     await expect(owner.rpc(fn, args)).rejects.toThrow('permission denied')
     await expect(db.sqlAs('anon', `select public.${fn}(${sql})`)).rejects.toThrow('permission denied')

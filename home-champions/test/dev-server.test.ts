@@ -69,7 +69,13 @@ describe('dev server', () => {
     expect((await account(reset)).body).toEqual({ error: 'NOT_ALLOWED' })
     expect((await account(reset, asMom)).body).toEqual({ ok: true })
     expect((await account({ action: 'sign_in', ...noa })).body).toEqual({ error: 'invalid_credentials' })
-    expect((await account({ action: 'sign_in', ...noa, password: 'password-456' })).body.access_token).toBe(access_token)
+
+    // As with Supabase, everyone who was signed in as that user is signed out, and only they.
+    expect(await post('/rpc/get_state', {}, as(id))).toEqual({ status: 401, body: { message: 'NOT_ALLOWED' } })
+    expect((await account(reset, { authorization: `Bearer ${access_token}` })).body).toEqual({ error: 'NOT_ALLOWED' })
+    const again = (await account({ action: 'sign_in', ...noa, password: 'password-456' })).body.access_token
+    expect((await post('/rpc/get_state', {}, as(again.replace('dev-', '')))).body.me.name).toBe('נועה')
+    expect((await post('/rpc/get_state', {}, as(mom))).status).toBe(200)
   })
 
   it('signs the opening parent in by username too', async () => {

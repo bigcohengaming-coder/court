@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'preact/hooks'
 import { api } from './api'
 import { codeOf, messageFor } from './errors'
-import { isActive, type ActResult, type State } from './types'
+import { saveAgain } from './push'
+import { isActive, type Act, type ActResult, type State } from './types'
 
 export type Snapshot = {
   /** Null until the first state arrives, if none was cached. */
@@ -84,7 +85,7 @@ export function createStore({ call, load, user, cache }: Deps) {
 
   const toast = (text: string) => set({ toast: { id: ++toasts, text } })
 
-  async function act(name: string, args: Record<string, unknown> = {}, { quiet = false } = {}): Promise<ActResult> {
+  async function act(name: string, args: Record<string, unknown> = {}, { quiet = false }: Parameters<Act>[2] = {}): Promise<ActResult> {
     const key = sameCall(name, args)
     if (running.has(key)) return { ok: false, code: 'BUSY' }
     running.add(key)
@@ -97,7 +98,7 @@ export function createStore({ call, load, user, cache }: Deps) {
       } catch (e) {
         result = { ok: false, code: codeOf(e) }
       }
-      if (!result.ok && !quiet) toast(messageFor(result.code))
+      if (!result.ok && !(typeof quiet === 'function' ? quiet(result.code) : quiet)) toast(messageFor(result.code))
       const seen = await refresh()
       return result.ok || !seen ? result : { ...result, seen }
     } finally {
@@ -135,12 +136,20 @@ const localCache: Deps['cache'] = {
   }
 }
 
+/** `p_own`: the caller's username, when the password is their own. */
+async function resetPassword({ p_member_id, p_password, p_own }: Record<string, unknown>) {
+  await api.resetPassword(p_member_id as string, p_password as string)
+  if (!p_own) return
+  // The server has signed them out everywhere, here too. If this fails the password is set all the
+  // same, and is asked for once the phone finds out.
+  await api.signIn(p_own as string, p_password as string).catch(() => {})
+  saveAgain()
+}
+
 const createAppStore = () => createStore({
   // The one action that is not in the database. Named and called like the rest, so that a locked
   // area, a toast and a refresh go the same way.
-  call: (name, args) => name === 'reset_password'
-    ? api.resetPassword(args.p_member_id as string, args.p_password as string)
-    : api.rpc(name, args),
+  call: (name, args) => name === 'reset_password' ? resetPassword(args) : api.rpc(name, args),
   // get_state is closed to the signed out.
   load: async () => ((await api.userId()) ? api.rpc<State>('get_state') : { me: null }),
   user: () => api.storedUserId(),

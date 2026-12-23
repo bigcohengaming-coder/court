@@ -20,10 +20,12 @@ type Phone = {
   supported?: boolean
   /** The browser fails to unsubscribe, until this is taken back. */
   stuck?: boolean
+  /** The person answers only at an `answer` event. */
+  slow?: boolean
 }
 
 /** Replaces Notification, PushManager and the service worker. What it holds survives a reload. */
-const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permission = 'default', answer = 'granted', subscribed, installed = true, supported = true, stuck = false, key }) => {
+const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permission = 'default', answer = 'granted', subscribed, installed = true, supported = true, stuck = false, slow = false, key }) => {
   if (installed) Object.defineProperty(navigator, 'standalone', { get: () => true })
   type Fake = { permission: string; sub: string | null; log: string[]; stuck: boolean; ended: number }
   const saved: Fake = JSON.parse(localStorage.getItem('fake.push') ?? 'null') ??
@@ -47,9 +49,13 @@ const fakePush = (page: Page, phone: Phone = {}) => page.addInitScript(({ permis
       get permission() { return saved.permission },
       requestPermission() {
         saved.log.push(inClick ? 'asked on a tap' : 'asked without a tap')
-        saved.permission = answer
-        keep()
-        return Promise.resolve(answer)
+        const reply = () => {
+          saved.permission = answer
+          keep()
+          return answer
+        }
+        if (!slow) return Promise.resolve(reply())
+        return new Promise(resolve => addEventListener('answer', () => resolve(reply()), { once: true }))
       }
     }
   })
@@ -262,7 +268,10 @@ test('someone who was removed and came back, with the app open throughout, is to
 // -------------------------------------------------------------- one phone, one user after another
 
 /** A home with two children who can sign in, and a phone on which the first has notifications on. */
-async function shared(page: Page, request: Parameters<typeof makeHome>[0], phone: Phone = {}) {
+async function shared(page: Page, request: Parameters<typeof makeHome>[0], { unsaved = false, ...phone }: Phone & {
+  /** The notifications are not on yet. */
+  unsaved?: boolean
+} = {}) {
   const home = await makeHome(request, [])
   await setKey(home, KEY)
   const noa = await home.admit(await home.member('noa', PASSWORD), 'נועה')
@@ -271,8 +280,16 @@ async function shared(page: Page, request: Parameters<typeof makeHome>[0], phone
   await page.goto('/')
   await signInHere(page, 'noa')
   await expect(greeting(page)).toContainText('נועה')
-  await expect.poll(() => saved(home)).toEqual([row(noa)])
+  if (!unsaved) await expect.poll(() => saved(home)).toEqual([row(noa)])
   return { home, noa, itay }
+}
+/** By the parent who opened the home. */
+async function setPassword(home: Home, of: Person, password: string) {
+  const res = await fetch(`${process.env.HC_API_URL}/functions/v1/account`, {
+    method: 'POST', headers: { authorization: `Bearer dev-${home.owner.userId}` },
+    body: JSON.stringify({ action: 'reset_password', memberId: of.memberId, password })
+  })
+  expect(await res.json()).toEqual({ ok: true })
 }
 async function signInHere(page: Page, username: string) {
   await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
@@ -361,6 +378,66 @@ test('coming back to the app while signing out does not subscribe the phone agai
   await page.waitForTimeout(300)
   expect(await phoneKey(page)).toBeNull()
   expect(await saved(home)).toEqual([])
+})
+
+test('while signing out it says so, and a second tap changes nothing', async ({ page, request }) => {
+  await shared(page, request)
+  await page.route('**/rpc/delete_push_subscription', () => { /* no answer */ })
+  await leave(page)
+  const busy = page.getByRole('dialog').getByRole('button', { name: 'רק רגע...' })
+  await expect(busy).toBeDisabled()
+  await busy.click({ force: true })
+  await page.waitForTimeout(300)
+  await expect(busy).toBeVisible()
+  await signedOut(page)
+})
+
+test('someone who waits outside also sees that the sign-out is under way', async ({ page, request }) => {
+  const { home } = await shared(page, request)
+  await home.sql(`update public.members set status = 'removed' where name = 'נועה'`)
+  await page.reload()
+  await page.route('**/rpc/delete_push_subscription', () => { /* no answer */ })
+  await page.getByRole('button', { name: 'התנתקות' }).click()
+  await expect(page.getByRole('button', { name: 'רק רגע...' })).toBeDisabled()
+  await signedOut(page)
+})
+
+test('an answer that comes after signing out turns nothing on', async ({ page, request }) => {
+  const { home } = await shared(page, request, { permission: 'default', slow: true, unsaved: true })
+  await enable(page).first().click()
+  await leave(page)
+  await signedOut(page)
+  await page.evaluate(() => dispatchEvent(new Event('answer')))
+  await page.waitForTimeout(300)
+  expect(await phoneLog(page)).toEqual(['asked on a tap'])
+  expect(await saved(home)).toEqual([])
+})
+
+test('a new password ends the notifications of a phone, and signing in again brings them back', async ({ page, request }) => {
+  const { home, noa } = await shared(page, request)
+  await setPassword(home, noa, 'other-password-1')
+  expect(await saved(home)).toEqual([])
+  await page.evaluate(() => dispatchEvent(new Event('focus')))
+  await signedOut(page)
+  await page.getByRole('button', { name: 'כבר יש לי משתמש' }).click()
+  await enter(page, 'noa', 'other-password-1')
+  await expect.poll(() => saved(home)).toEqual([row(noa)])
+})
+
+test('a parent\'s own new password leaves the notifications of this phone on', async ({ page, request }) => {
+  const { home, noa } = await shared(page, request)
+  await home.sql(`update public.members set role = 'parent', gender = null where id = $1`, [noa.memberId])
+  await noa.rpc('parent_unlock', { p_pin: '1234' })
+  await page.goto('/?tab=parents')
+  await page.waitForTimeout(700)
+  await page.getByRole('article', { name: 'נועה' }).getByRole('button', { name: 'סיסמה חדשה' }).click()
+  const reset = page.waitForResponse('**/functions/v1/account')
+  await page.getByRole('dialog').getByLabel('סיסמה').fill('other-password-1')
+  await page.getByRole('dialog').getByRole('button', { name: 'להחליף סיסמה' }).click()
+  await reset
+  await expect(page.getByRole('dialog')).toContainText('הסיסמה הוחלפה')
+  await expect.poll(() => saved(home)).toEqual([row(noa)])
+  expect(await phoneLog(page)).toEqual(['subscribed'])
 })
 
 test('after a lost session, someone else who only waits to join does not get the notifications', async ({ page, request }) => {

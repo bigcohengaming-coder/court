@@ -1,5 +1,5 @@
 // The only module that talks to a server: Supabase, or test/dev-server.ts while developing.
-import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js'
+import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { AppError, codeOf, isPaused, toAppError } from './errors'
 
 export type Api = {
@@ -22,7 +22,7 @@ export type Api = {
   signIn(login: string, password: string): Promise<void>
   /** For a parent with the area open: a new password for a member of the home. */
   resetPassword(memberId: string, password: string): Promise<void>
-  /** On this phone only. Works offline too. */
+  /** On this phone only, and at once, whatever the connection. */
   signOut(): Promise<void>
   /** Calls back with the stored user on every auth event, which may well be the same user. */
   onAuthChange(cb: (userId: string | null) => void): () => void
@@ -108,14 +108,51 @@ function usernames(base: string, { headers, token, enter }: {
   }
 }
 
+/** Where a client keeps its session: on the phone, until that session is signed out. From then on
+ * the client has only a copy of its own, and can neither read nor touch who signs in next. */
+function sessionStore() {
+  let own: Map<string, string> | null = null
+  const phone = () => { try { return localStorage } catch { return null } }
+  // With no storage to be had the session lasts until the app is closed.
+  if (!phone()) own = new Map()
+  return {
+    getItem: (k: string) => own ? own.get(k) ?? null : localStorage.getItem(k),
+    setItem(k: string, v: string) { own ? own.set(k, v) : localStorage.setItem(k, v) },
+    removeItem(k: string) { own ? own.delete(k) : localStorage.removeItem(k) },
+    /** Takes the session off the phone. */
+    detach() {
+      if (own) return
+      const session = localStorage.getItem(SESSION)
+      own = new Map(session === null ? [] : [[SESSION, session]])
+      localStorage.removeItem(SESSION)
+    }
+  }
+}
+
 function supabaseApi(): Api {
-  let made: SupabaseClient | undefined
+  const listeners = new Set<(userId: string | null) => void>()
   // The only links into the app are the confirmation emails, whose tokens are not to be used
   // (email-link.ts), so the client leaves the address alone.
-  const client = () => (made ??= createClient(url!, key!, {
-    global: { fetch: patientFetch },
-    auth: { storageKey: SESSION, flowType: 'implicit', detectSessionInUrl: false }
-  }))
+  function connect() {
+    const storage = sessionStore()
+    const supabase = createClient(url!, key!, {
+      global: { fetch: patientFetch },
+      auth: { storage, storageKey: SESSION, flowType: 'implicit', detectSessionInUrl: false }
+    })
+    // Not the event's session: that is also null when an expired one cannot be renewed offline.
+    // Deferred: calling Supabase from inside this callback deadlocks it.
+    supabase.auth.onAuthStateChange(() => { setTimeout(tell) })
+    let end!: () => void
+    // Rejects once the session is signed out, for the calls that still wait for it.
+    const ended = new Promise<never>((_, reject) => { end = () => reject(new AppError('OFFLINE')) })
+    ended.catch(() => {})
+    return { supabase, storage, ended, end }
+  }
+  /** One for each session: signing out replaces it. */
+  let current: ReturnType<typeof connect> | undefined
+  const connection = () => (current ??= connect())
+  const client = () => connection().supabase
+  const tell = () => listeners.forEach(cb => cb(storedUserId()))
   // supabase-js takes a refresh answered with 540 or 402 for a refused session, and signs the phone
   // out for good. A 503 it takes for a server in trouble: it keeps the session and tries again.
   const onPaused = new Set<() => void>()
@@ -130,13 +167,13 @@ function supabaseApi(): Api {
     try { return JSON.parse(localStorage.getItem(SESSION) ?? 'null')?.user?.id ?? null } catch { return null }
   }
 
-  const userId = async () => {
+  const userId = async (supabase = client()) => {
     // It tries again for half a minute before giving up. A paused server is worth saying at once.
     let paused!: () => void
     const refused = new Promise<never>((_, reject) => { paused = () => reject(new AppError('SERVER_DOWN')) })
     onPaused.add(paused)
     try {
-      const { data, error } = await Promise.race([client().auth.getSession(), refused])
+      const { data, error } = await Promise.race([supabase.auth.getSession(), refused])
       // An expired session that cannot be renewed for now is not a sign-out.
       if (error && isAuthRetryableFetchError(error)) throw new AppError(error.status ? 'SERVER_DOWN' : 'OFFLINE')
       return data.session?.user.id ?? null
@@ -151,8 +188,9 @@ function supabaseApi(): Api {
   const { signIn, ...byUsername } = usernames(url!, {
     headers: { apikey: key! },
     async token() {
-      await userId()
-      return (await client().auth.getSession()).data.session?.access_token ?? null
+      const supabase = client()
+      await userId(supabase)
+      return (await supabase.auth.getSession()).data.session?.access_token ?? null
     },
     enter: async tokens => done(await client().auth.setSession(tokens))
   })
@@ -160,13 +198,18 @@ function supabaseApi(): Api {
   return {
     ...byUsername,
     async rpc<T>(name: string, args: Record<string, unknown> = {}) {
-      // Without this, a call made while the session cannot be renewed goes out as nobody's.
-      await userId()
-      const { data, error, status } = await client().rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
+      // Kept throughout, so that what was asked by one user is never sent as the next.
+      const { supabase, ended } = connection()
+      const answer = async () => {
+        // Without this, a call made while the session cannot be renewed goes out as nobody's.
+        await userId(supabase)
+        return supabase.rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
+      }
+      const { data, error, status } = await Promise.race([answer(), ended])
       if (error) throw toAppError(error.message, status)
       return data as T
     },
-    userId,
+    userId: () => userId(),
     storedUserId,
     async account() {
       return ownEmail((await client().auth.getSession()).data.session?.user.email)
@@ -185,19 +228,27 @@ function supabaseApi(): Api {
     signIn: async (login, password) => login.includes('@')
       ? done(await client().auth.signInWithPassword({ email: login.trim(), password }))
       : signIn(login, password),
-    // The session is gone from the phone whatever this answers.
-    async signOut() { await client().auth.signOut({ scope: 'local' }) },
+    // supabase-js would first renew an expired session, for as long as that takes. So it is taken off
+    // the phone here, and the old client ends it on the server with its own copy, whenever it can.
+    async signOut() {
+      const { supabase, storage, end } = connection()
+      storage.detach()
+      current = undefined
+      end()
+      tell()
+      void supabase.auth.signOut({ scope: 'local' }).catch(() => {}).then(() => supabase.auth.dispose())
+    },
     onAuthChange(cb) {
-      // Not the event's session: that is also null when an expired one cannot be renewed offline.
-      // Deferred: calling Supabase from inside this callback deadlocks it.
-      const { data } = client().auth.onAuthStateChange(() => { setTimeout(() => cb(storedUserId())) })
-      return () => data.subscription.unsubscribe()
+      listeners.add(cb)
+      client()
+      return () => { listeners.delete(cb) }
     },
     onChanged(syncKey, cb) {
-      const channel = client().channel(`house:${syncKey}`)
+      const supabase = client()
+      const channel = supabase.channel(`house:${syncKey}`)
         .on('broadcast', { event: 'changed' }, () => cb())
         .subscribe(status => { if (status === 'SUBSCRIBED') cb() })
-      return () => { void client().removeChannel(channel) }
+      return () => { void supabase.removeChannel(channel) }
     }
   }
 }
@@ -205,13 +256,20 @@ function supabaseApi(): Api {
 function devApi(base: string): Api {
   const STORE = 'hc.devUser'
   const listeners = new Set<(userId: string | null) => void>()
-  const user = (): { id: string; email?: string } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
-  const become = (id: string, email: string) => {
-    localStorage.setItem(STORE, JSON.stringify({ id, email }))
+  // The dev server names a session by the user's id, and what follows it after a new password.
+  const user = (): { id: string; session?: string; email?: string } | null => JSON.parse(localStorage.getItem(STORE) ?? 'null')
+  const become = (session: string, email: string) => {
+    const [id] = session.split('.')
+    localStorage.setItem(STORE, JSON.stringify({ id, session, email }))
     listeners.forEach(cb => cb(id))
   }
+  const sessionNow = () => { const u = user(); return u && (u.session ?? u.id) }
+  function leave() {
+    localStorage.removeItem(STORE)
+    listeners.forEach(cb => cb(null))
+  }
 
-  async function post<T>(path: string, body: unknown, headers: Record<string, string> = {}) {
+  async function post<T>(path: string, body: unknown, headers: Record<string, string> = {}, onEnded = () => {}) {
     let res: Response
     try {
       res = await fetch(base + path, {
@@ -222,6 +280,7 @@ function devApi(base: string): Api {
       throw new AppError('OFFLINE')
     }
     const json = await res.json()
+    if (res.status === 401) onEnded()
     if (!res.ok) throw authError({ message: json.message, status: res.status, code: json.code })
     return json as T
   }
@@ -232,12 +291,12 @@ function devApi(base: string): Api {
     return userId ? 'in' as const : 'confirm' as const
   }
 
-  // The dev server's tokens: `dev-` and the user's id, and the address.
+  // The dev server's tokens: `dev-` and the session, and the address.
   const { signIn, ...byUsername } = usernames(base, {
     headers: {},
     async token() {
-      const u = user()
-      return u && `dev-${u.id}`
+      const session = sessionNow()
+      return session && `dev-${session}`
     },
     async enter(tokens) { become(tokens.access_token.replace('dev-', ''), tokens.refresh_token) }
   })
@@ -245,8 +304,11 @@ function devApi(base: string): Api {
   return {
     ...byUsername,
     async rpc<T>(name: string, args: Record<string, unknown> = {}) {
-      const u = user()
-      return post<T>(`/rpc/${name}`, args, u ? { 'x-dev-user': u.id } : {})
+      const session = sessionNow()
+      return post<T>(`/rpc/${name}`, args, session ? { 'x-dev-user': session } : {}, () => {
+        // As when Supabase will not renew a session that has ended.
+        if (session === sessionNow()) leave()
+      })
     },
     userId: async () => user()?.id ?? null,
     storedUserId: () => user()?.id ?? null,
@@ -257,10 +319,7 @@ function devApi(base: string): Api {
       if (login.includes('@')) await auth('signIn', login.trim(), password)
       else await signIn(login, password)
     },
-    async signOut() {
-      localStorage.removeItem(STORE)
-      listeners.forEach(cb => cb(null))
-    },
+    async signOut() { leave() },
     onAuthChange(cb) {
       listeners.add(cb)
       return () => { listeners.delete(cb) }

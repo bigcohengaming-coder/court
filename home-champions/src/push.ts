@@ -77,6 +77,8 @@ const current = async () =>
 
 /** What this run has already told the server. */
 let told = ''
+/** What it last heard from the server. */
+let serverKey: string | null = null
 
 /** Makes sure that the phone is subscribed with the server's key, and that the server knows. */
 async function subscribeAndSave(memberId: string, key: string) {
@@ -129,12 +131,13 @@ const inTurn = (task: () => Promise<void>) => (queue = queue.then(task, task))
 
 /** On start, and whenever the answer may have changed. Asks the person nothing. */
 function sync(memberId: string, key: string | null) {
+  serverKey = key
   if (memberId !== member) {
     member = memberId
     set({ status: 'checking', justOn: false, failed: false, dismissed: dismissers().includes(memberId) })
   }
   void inTurn(async () => {
-    if (isLeaving()) return
+    if (leaving) return
     await endOthers()
     const cannot = blocker(key)
     if (cannot) return set({ status: cannot, justOn: false })
@@ -153,10 +156,13 @@ function sync(memberId: string, key: string | null) {
  * so nothing may be awaited before it. */
 function enable(key: string, fromCard = false) {
   const asked = Notification.requestPermission()
+  const user = api.storedUserId()
   set({ busy: true, failed: false })
   void inTurn(async () => {
     try {
       const answer = await asked
+      // Whoever tapped may have signed out before answering.
+      if (leaving || api.storedUserId() !== user) return
       if (answer !== 'granted') return set({ status: answer === 'denied' ? 'blocked' : 'off' })
       write(OFF, null)
       await subscribeAndSave(member, key)
@@ -181,31 +187,33 @@ function disable() {
   void inTurn(() => unsubscribe({ tellServer: true }).catch(() => {}))
 }
 
+/** For a member of whom the server has just forgotten every phone, as it does at a new password. */
+export function saveAgain() {
+  told = ''
+  if (member) sync(member, serverKey)
+}
+
 // ------------------------------------------------------------------------- signing out
 
 const PATIENCE = 3000
 
-/** Who is on the way out, for whom nothing may be turned on again meanwhile. */
-let leaving: string | null = null
-const isLeaving = () => leaving !== null && leaving === api.storedUserId()
+/** A sign-out that is under way, during which nothing may be turned on again. */
+let leaving: Promise<void> | null = null
 
-/** Signs out on this phone, whose notifications were the user's. Works offline too. */
-export async function signOut() {
-  if (isLeaving()) return
-  leaving = api.storedUserId()
+/** Signs out on this phone, whose notifications were the user's. Works offline too, and takes no
+ * longer than PATIENCE. Asked twice, it is done once. */
+export const signOut = () => (leaving ??= leave().finally(() => { leaving = null }))
+
+async function leave() {
   // At once, in case the app is closed now; and again in its turn, after a save that was under way.
   write(SERVES, NOBODY)
   const ended = inTurn(async () => {
     write(SERVES, NOBODY)
     await unsubscribe({ tellServer: true }).catch(() => { /* endOthers tries again */ })
   })
-  try {
-    // While still signed in, or the server would refuse. But nobody is kept in by a slow server.
-    await Promise.race([ended, new Promise(resolve => setTimeout(resolve, PATIENCE))])
-    await api.signOut()
-  } finally {
-    leaving = null
-  }
+  // While still signed in, or the server would refuse. But nobody is kept in by a slow server.
+  await Promise.race([ended, new Promise(resolve => setTimeout(resolve, PATIENCE))])
+  await api.signOut()
 }
 
 export function usePush() {

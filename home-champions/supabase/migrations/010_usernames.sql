@@ -301,6 +301,16 @@ end $$;
 
 select app.expose(f) from unnest(array['create_household', 'check_password_reset']) f;
 
+-- Supabase signs the user out everywhere at a new password. A phone that is signed out would go on
+-- getting the notifications, and it may be a lost one. Whoever signs in again is saved again.
+create function public.password_was_reset(p_user_id uuid)
+returns void language sql security definer set search_path = '' as $$
+  delete from public.push_subscriptions s using public.members m
+  where m.id = s.member_id and m.user_id = p_user_id
+$$;
+revoke execute on function public.password_was_reset(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.password_was_reset(uuid) to service_role;
+
 ---------------------------------------------------------------------------- state
 
 -- As in 007, plus usernames: the caller's own, and to a parent every member's.

@@ -244,11 +244,18 @@ test('Supabase\'s own limit is passed on, and a count that cannot be cleared kee
 const reset = { action: 'reset_password', memberId: MEMBER, password: 'right-password' }
 const asParent = { authorization: 'Bearer parent-token' }
 
-test('reset_password asks the database as the caller, then sets the password', async () => {
+test('reset_password asks the database as the caller, sets the password, and then ends the notifications', async () => {
   const t = setup()
   expect(await ask(t, reset, asParent)).toEqual(OK)
   expect(t.calls).toEqual([
-    ['check_password_reset', 'parent-token', { p_member_id: MEMBER }], ['setPassword', 'noa-id', 'right-password']])
+    ['check_password_reset', 'parent-token', { p_member_id: MEMBER }], ['setPassword', 'noa-id', 'right-password'],
+    ['password_was_reset', { p_user_id: 'noa-id' }]])
+})
+
+test('a password that was set is said to be, even if the notifications were not ended', async () => {
+  const t = setup({ breaks: { password_was_reset: new Error('database is down') } })
+  expect(await ask(t, reset, asParent)).toEqual(OK)
+  expect(vi.mocked(t.deps.log).mock.calls.flat().join()).toContain('database is down')
 })
 
 test('reset_password sets nothing for whoever may not, nor a weak password', async () => {
@@ -265,6 +272,7 @@ test('reset_password sets nothing for whoever may not, nor a weak password', asy
   }
   const weak = setup({ breaks: { setPassword: refusal('weak_password') } })
   expect(await ask(weak, reset, asParent)).toEqual(said('weak_password'))
+  expect(weak.names()).not.toContain('password_was_reset')
 })
 
 // ------------------------------------------------------------------------- the rest

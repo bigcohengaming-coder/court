@@ -146,8 +146,11 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
       setEntering(false)
     }
   }
+  const [leaving, setLeaving] = useState(false)
   const signOut = async () => {
+    setLeaving(true)
     await leave()
+    setLeaving(false)
     setSent(false)
     start()
   }
@@ -155,7 +158,9 @@ export function Welcome({ state, stale, refresh }: WelcomeProps) {
   const signedInAs = (name: string) => (
     <div class="links">
       <span>מחוברים בתור <strong><bdi>{name}</bdi></strong></span>
-      <button type="button" class="link" onClick={() => { void signOut() }}>התנתקות</button>
+      <button type="button" class="link" disabled={leaving} onClick={() => { void signOut() }}>
+        {leaving ? 'רק רגע...' : 'התנתקות'}
+      </button>
       {username && status !== 'pending' && <p class="hint">כדי לפתוח בית חדש, מתנתקים ויוצרים משתמש חדש.</p>}
     </div>
   )

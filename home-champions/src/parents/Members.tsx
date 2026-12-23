@@ -46,7 +46,9 @@ function NewPassword({ of, mine, act, onClose }: { of: Member; mine: boolean; ac
   async function save({ password }: Values): Promise<Errors | void> {
     const wrong = mistakes({ password })
     if (wrong) return wrong
-    const r = await act('reset_password', { p_member_id: of.id, p_password: password })
+    const r = await act('reset_password',
+      { p_member_id: of.id, p_password: password, p_own: mine ? of.username : null },
+      { quiet: code => fieldOf(code) !== undefined })
     if (r.ok) setDone(true)
     // What is not about the field is in the toast, as for all that parents do.
     else if (fieldOf(r.code)) return errorsFor(r.code)
@@ -58,6 +60,7 @@ function NewPassword({ of, mine, act, onClose }: { of: Member; mine: boolean; ac
         <p>{mine
           ? 'הסיסמה הישנה תפסיק לעבוד. כדאי לשמור את החדשה במקום בטוח.'
           : <>הסיסמה הישנה תפסיק לעבוד. את החדשה צריך למסור ל<bdi>{of.name}</bdi>.</>}</p>
+        <p>תוך שעה בערך יהיה צריך להיכנס איתה מחדש בכל טלפון {mine ? 'אחר ' : ''}שמחובר למשתמש הזה.</p>
         <Form submit="להחליף סיסמה" onSubmit={save}>
           {errors => <NewPasswordField error={errors.password} />}
         </Form>

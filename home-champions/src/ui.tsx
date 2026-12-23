@@ -147,14 +147,20 @@ type ConfirmProps = Omit<DialogProps, 'open'> & {
 }
 
 export function ConfirmDialog({ confirm, variant = 'go', onConfirm, children, ...dialog }: ConfirmProps) {
+  const [busy, setBusy] = useState(false)
   const yes = async () => {
-    if ((await onConfirm()).ok) dialog.onClose()
+    setBusy(true)
+    try {
+      if ((await onConfirm()).ok) dialog.onClose()
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <Dialog {...dialog}>
       {children}
       <div class="actions">
-        <Button variant={variant} onClick={() => { void yes() }}>{confirm}</Button>
+        <Button variant={variant} disabled={busy} onClick={() => { void yes() }}>{busy ? 'רק רגע...' : confirm}</Button>
         <Button variant="plain" onClick={dialog.onClose}>חזרה</Button>
       </div>
     </Dialog>

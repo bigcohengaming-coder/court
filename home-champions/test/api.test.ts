@@ -7,7 +7,7 @@ const auth = {
   signInWithPassword: vi.fn(),
   setSession: vi.fn(),
   getSession: vi.fn(),
-  signOut: vi.fn()
+  onAuthStateChange: vi.fn()
 }
 const createClient = vi.fn((_url: string, _key: string, _options: any) => ({ auth }))
 vi.mock('@supabase/supabase-js', () => ({ createClient, isAuthRetryableFetchError: () => false }))
@@ -155,12 +155,6 @@ test.each([[540, 'SERVER_DOWN'], [503, 'SERVER_DOWN'], [500, 'UNKNOWN'], [404, '
     answering(status)
     await expect((await load()).checkUsername('noa')).rejects.toMatchObject({ code })
   })
-
-test('signing out is of this phone only, and works with no connection', async () => {
-  auth.signOut.mockResolvedValue({ error: { message: 'Failed to fetch', status: 0 } })
-  await (await load()).signOut()
-  expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
-})
 
 test('a made-up address is not shown as an account', async () => {
   const api = await load()
