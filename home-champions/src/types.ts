@@ -73,7 +73,7 @@ export type Stats = {
   bestStreak: number
   /** How many kinds of chores. */
   categories: number
-  /** Weekly titles ever won, of any kind. */
+  /** Different weeks with a title, of any kind. */
   titles: number
 }
 

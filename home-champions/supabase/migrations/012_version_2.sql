@@ -369,7 +369,8 @@ create function app.child_stats(household_id uuid, at_time timestamptz) returns 
     'done', coalesce(t.done, 0), 'doneWeek', coalesce(t.done_week, 0),
     'streak', coalesce(s.current, 0), 'bestStreak', coalesce(s.best, 0),
     'categories', coalesce(t.categories, 0),
-    'titles', (select count(*) from public.titles w
+    -- Weeks, since one week can give several.
+    'titles', (select count(distinct w.week_start) from public.titles w
                where w.household_id = child_stats.household_id and w.member_id = k.id))), '{}'::jsonb)
   from kids k left join totals t on t.id = k.id left join streaks s on s.id = k.id
 $$;

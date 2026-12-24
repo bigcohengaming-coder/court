@@ -454,7 +454,7 @@ describe('statistics', () => {
     expect(await stats(a, a)).toMatchObject({ done: 1, doneWeek: 1, streak: 1, bestStreak: 1 })
   })
 
-  test('kinds, the week as the ranking has it, and titles', async () => {
+  test('kinds, the week as the ranking has it, and weeks with a title', async () => {
     const { kids: [a, b] } = await makeHome(db, ['נועה', 'איתי'])
     // Sunday 4 January starts a week. The first of these is still in the week before.
     await did(a, noon('01-03', '01-04', '01-05'))
@@ -465,7 +465,7 @@ describe('statistics', () => {
     for (const [week, category, who] of [['2025-12-21', null, a], ['2025-12-28', null, a], ['2025-12-28', 'מטבח', a], ['2025-12-28', null, b]] as const)
       await db.sql(`insert into public.titles (household_id, week_start, category, member_id)
         select household_id, $2, $3, id from public.members where id = $1`, [who.memberId, week, category])
-    expect(await statsAt(a, noon('01-06')[0])).toMatchObject({ done: 4, doneWeek: 3, categories: 2, titles: 3 })
+    expect(await statsAt(a, noon('01-06')[0])).toMatchObject({ done: 4, doneWeek: 3, categories: 2, titles: 2 })
     expect(await statsAt(b, noon('01-06')[0])).toMatchObject({ done: 1, doneWeek: 1, categories: 1, titles: 1 })
     expect(await statsAt(a, noon('01-11')[0])).toMatchObject({ done: 4, doneWeek: 0 })
   })

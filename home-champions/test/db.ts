@@ -7,7 +7,6 @@ export type Json = any
 export type User = { id: string; rpc(name: string, args?: Record<string, unknown>): Promise<Json> }
 export type Db = Awaited<ReturnType<typeof freshDb>>
 
-
 export async function freshDb(url = process.env.HC_PG_URL!) {
   const name = 't_' + randomUUID().replaceAll('-', '')
   const admin = new pg.Client(`${url}/postgres`)

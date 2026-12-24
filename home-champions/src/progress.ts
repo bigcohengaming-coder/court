@@ -31,7 +31,7 @@ export const BADGES = [
   badge('categories', 3, '🎨', '3 סוגי מטלות'),
   badge('categories', 5, '🌈', '5 סוגי מטלות'),
   badge('titles', 1, '🏆', 'תואר שבועי ראשון'),
-  badge('titles', 3, '👑', '3 תארים שבועיים')
+  badge('titles', 3, '👑', '3 שבועות עם תואר')
 ]
 
 /** `have` stops at `need`. Without statistics, as in a state cached before there were any, none is won. */
@@ -53,7 +53,8 @@ const colorAt = (id: string) => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(
 
 /**
  * The member's own colour, the same on every phone. It follows from the id, and whoever joined later
- * moves on to one that is free. Only active members count, since not everybody is sent the others.
+ * moves on to one that is free. Only active members count, since not everybody is sent the others:
+ * so some colours may move when a member leaves, or when a former one returns to an old place.
  */
 export function memberColor(members: Member[], id: string): string {
   const taken = new Set<number>()
