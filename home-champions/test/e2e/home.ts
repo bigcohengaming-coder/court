@@ -11,7 +11,7 @@ export type Person = {
   rpc<T = any>(name: string, args?: Record<string, unknown>): Promise<T>
 }
 
-export type Chore = { name: string; icon?: string; category?: string; personalValue?: number; groupValue?: number; buyoutPrice?: number }
+export type Chore = { name: string; icon?: string; category?: string; personalValue?: number; groupValue?: number; buyoutPrice?: number; needsPhoto?: boolean }
 export type Prize = { name: string; icon?: string; kind: 'personal' | 'family'; price: number }
 
 /** An empty database, then a home with its owner (אמא, PIN 1234) and the named children. */
@@ -48,9 +48,9 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
   for (const name of children) kids.push(await admit(await member(), name))
 
   /** Puts a one-off task on the board and returns its id. */
-  async function addTask({ name, icon = '🧺', category = 'כביסה', personalValue = 10, groupValue = 5, buyoutPrice }: Chore) {
+  async function addTask({ name, icon = '🧺', category = 'כביסה', personalValue = 10, groupValue = 5, buyoutPrice, needsPhoto }: Chore) {
     const id = await owner.rpc<string>('save_chore', {
-      p: { name, icon, category, personalValue, groupValue, buyoutPrice, recurrence: 'once' }
+      p: { name, icon, category, personalValue, groupValue, buyoutPrice, needsPhoto, recurrence: 'once' }
     })
     return (await sql<{ id: string }>('select id from public.tasks where chore_id = $1', [id]))[0].id
   }

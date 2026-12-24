@@ -1,4 +1,4 @@
-// The shape of get_state(), and app.state_extra, in migration 012.
+// The shape of get_state(), and app.state_extra, in migration 013.
 
 export type Role = 'child' | 'parent'
 export type Gender = 'male' | 'female'
@@ -43,6 +43,9 @@ export type Task = {
   /** Why a parent sent it back. */
   note: string | null
   submittedAt: string | null
+  /** Whether it takes a photo to finish it, and whether one waits with it. Missing in a state cached
+   * before there were photos. */
+  needsPhoto?: boolean; hasPhoto?: boolean
 }
 
 export type PrizeKind = 'personal' | 'family'
@@ -83,6 +86,8 @@ export type Chore = {
   recurrence: 'once' | 'daily' | 'weekdays'
   /** 0 is Sunday. */
   weekdays: number[]
+  /** Missing in a state cached before there were photos. */
+  needsPhoto?: boolean
 }
 
 /** The account of whoever is signed in, null before it is made. Missing when signed out, and in a

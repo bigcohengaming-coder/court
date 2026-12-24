@@ -181,7 +181,7 @@ test('editing a chore does not change a task that was taken', async () => {
   await a.rpc('claim_task', { p_task_id: t.id })
   await owner.rpc('save_chore', { p: { ...chore, id, name: 'אחר', personalValue: 3, recurrence: 'daily' } })
   expect((await state(owner)).chores).toEqual([{
-    id, name: 'אחר', icon: '🍽️', category: 'מטבח', personalValue: 3, groupValue: 5, buyoutPrice: 6, recurrence: 'daily', weekdays: []
+    id, name: 'אחר', icon: '🍽️', category: 'מטבח', personalValue: 3, groupValue: 5, buyoutPrice: 6, recurrence: 'daily', weekdays: [], needsPhoto: false
   }])
   await a.rpc('submit_task', { p_task_id: t.id })
   await owner.rpc('approve_task', { p_task_id: t.id })
@@ -480,7 +480,8 @@ test('the board shows live tasks and a week of finished ones', async () => {
   expect(s.tasks.map((t: any) => t.id).sort()).toEqual([recent, open].sort())
   expect(s.tasks.find((t: any) => t.id === open)).toEqual({
     id: open, choreId: (await task(open)).chore_id, name: 'כלים', icon: '🍽️', category: 'מטבח', personalValue: 10,
-    groupValue: 5, buyoutPrice: 20, status: 'open', assigneeId: null, assignedByParent: false, note: null, submittedAt: null
+    groupValue: 5, buyoutPrice: 20, status: 'open', assigneeId: null, assignedByParent: false, note: null, submittedAt: null,
+    needsPhoto: false, hasPhoto: false
   })
   expect(s).not.toHaveProperty('chores')
 })

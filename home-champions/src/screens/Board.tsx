@@ -1,11 +1,12 @@
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
 import { usePush } from '../push'
 import { kindColor } from '../progress'
 import { Account } from './Account'
 import { Who } from './Avatar'
 import { Hero, heroShape, type Go } from './Hero'
+import { PhotoSubmit, useCamera } from './PhotoSubmit'
 import { PushCard, pushCard, PushSetting } from './Notifications'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
 import { Blank, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
@@ -39,7 +40,9 @@ function TaskCard({ task, beside, children }: { task: Task; beside?: ComponentCh
   )
 }
 
-function MyTask({ task, balance, act, onBuyout }: { task: Task; balance: number; act: Act; onBuyout: () => void }) {
+function MyTask({ task, balance, act, onBuyout, onCamera }: {
+  task: Task; balance: number; act: Act; onBuyout: () => void; onCamera: () => void
+}) {
   const on = (name: string) => () => { void act(name, { p_task_id: task.id }) }
   const short = task.buyoutPrice - balance
   // What is out of the child's hands takes one line.
@@ -52,7 +55,11 @@ function MyTask({ task, balance, act, onBuyout }: { task: Task; balance: number;
         {task.note !== null && (
           <p class="note"><strong>כמעט! עוד משהו קטן:</strong> <bdi>{task.note}</bdi></p>
         )}
-        <div class="actions wide"><Button onClick={on('submit_task')}><span aria-hidden="true">✓</span> בוצע!</Button></div>
+        {task.needsPhoto && <p class="asked">ההורים ביקשו תמונה של התוצאה</p>}
+        <div class="actions wide done-row">
+          {!task.needsPhoto && <Button onClick={on('submit_task')}><span aria-hidden="true">✓</span> בוצע!</Button>}
+          <Button variant={task.needsPhoto ? 'go' : 'plain'} onClick={onCamera}><span aria-hidden="true">📷</span> בוצע, עם תמונה</Button>
+        </div>
         <div class="actions minor">
           <Button variant="plain" disabled={short > 0} onClick={onBuyout}>
             שההורה יעשה: <span class="nowrap"><bdi>{task.buyoutPrice}</bdi> <CoinIcon kind="coin" /></span>
@@ -90,12 +97,20 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
   const [, setAgain] = useState(0)
   // A card that changes, leaves or arrives, the hero's too, moves the buttons below it.
   const guard = useListGuard(JSON.stringify([
-    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push), heroShape(state), fresh
+    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance, !!t.needsPhoto]), open.map(t => t.id), pushCard(push), heroShape(state), fresh
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
   // Gone once the task has moved on, which closes the dialog.
   const buyout = mine.find(t => t.id === buying && t.status === 'claimed' && balance >= t.buyoutPrice)
+
+  // The task that the camera was opened for, and then the photo of it.
+  const aim = useRef<string | null>(null)
+  const [shot, setShot] = useState<{ task: string; file: File } | null>(null)
+  const camera = useCamera(file => { if (aim.current) setShot({ task: aim.current, file }) })
+  const pictured = mine.find(t => t.id === shot?.task && t.status === 'claimed')
+  // It may have moved on while the camera was open. The photo must not wait for its return.
+  useEffect(() => { if (shot && !pictured) setShot(null) }, [shot, pictured])
 
   return (
     <>
@@ -106,7 +121,8 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
       <div {...guard.props}>
       {mine.length > 0 && (
         <Section title="המטלות שלי">
-          {mine.map(t => <MyTask key={t.id} task={t} balance={balance} act={guard.act} onBuyout={() => setBuying(t.id)} />)}
+          {mine.map(t => <MyTask key={t.id} task={t} balance={balance} act={guard.act} onBuyout={() => setBuying(t.id)}
+            onCamera={() => { aim.current = t.id; camera.open() }} />)}
         </Section>
       )}
 
@@ -164,6 +180,10 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
 
       <PushSetting push={push} vapidKey={vapidKey} />
       <Account username={state.username} me={state.me} />
+
+      {camera.input}
+      <PhotoSubmit task={pictured} file={shot?.file} act={act} onClose={() => setShot(null)}
+        onPhoto={file => setShot({ task: pictured!.id, file })} />
 
       <ConfirmDialog open={buyout !== undefined} title="שההורה יעשה את זה?" confirm="לבקש מההורים"
         onClose={() => setBuying(null)} onConfirm={() => act('request_buyout', { p_task_id: buyout!.id })}>

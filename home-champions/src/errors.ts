@@ -24,6 +24,9 @@ const MESSAGES = new Map(Object.entries({
   USERNAME_TAKEN: 'שם המשתמש הזה כבר תפוס. בחרו שם אחר.',
   BAD_USERNAME: 'שם משתמש הוא 2 עד 20 תווים: אותיות בעברית או באנגלית, ספרות, נקודה, מקף או קו תחתון.',
   GOOGLE_OFF: 'הכניסה עם Google עוד לא הופעלה בשרת. מי שהקים את האפליקציה יכול להפעיל אותה ב-Supabase.',
+  PHOTO_NEEDED: 'למטלה הזאת צריך לצרף תמונה. אם אין כפתור צילום, צאו מהאפליקציה וחזרו אליה.',
+  // Of the phone itself (src/photo.ts).
+  BAD_PHOTO: 'לא הצלחנו לקרוא את התמונה. נסו לצלם שוב.',
   // Sign-in failures, under Supabase's own codes.
   invalid_credentials: 'שם המשתמש או הסיסמה לא נכונים.',
   weak_password: 'הסיסמה חלשה מדי. כדאי סיסמה ארוכה יותר, שקשה לנחש.',

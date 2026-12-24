@@ -40,6 +40,8 @@ export type Api = {
 }
 
 const TIMEOUT = 15_000
+/** A photo takes a while where the connection is weak. */
+const timeoutOf = (rpc: string) => rpc === 'submit_with_photo' || rpc === 'get_photo' ? 60_000 : TIMEOUT
 // Where supabase-js keeps the session, named so that storedUserId can read it.
 const SESSION = 'hc.auth'
 
@@ -238,7 +240,7 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
     const answer = async () => {
       // Without this, a call made while the session cannot be renewed goes out as nobody's.
       if (!token) await userId(at)
-      const call = at.supabase.rpc(name, args).abortSignal(AbortSignal.timeout(TIMEOUT))
+      const call = at.supabase.rpc(name, args).abortSignal(AbortSignal.timeout(timeoutOf(name)))
       return token ? call.setHeader('Authorization', `Bearer ${token}`) : call
     }
     const { data, error, status } = await Promise.race([answer(), at.ended])
@@ -391,11 +393,11 @@ function devApi(base: string): Omit<Api, 'lastUsername'> {
     listeners.forEach(cb => cb(null))
   }
 
-  async function post<T>(path: string, body: unknown, headers: Record<string, string> = {}, onEnded = () => {}) {
+  async function post<T>(path: string, body: unknown, headers: Record<string, string> = {}, onEnded = () => {}, timeout = TIMEOUT) {
     let res: Response
     try {
       res = await fetch(base + path, {
-        method: 'POST', signal: AbortSignal.timeout(TIMEOUT),
+        method: 'POST', signal: AbortSignal.timeout(timeout),
         headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body)
       })
     } catch {
@@ -453,7 +455,7 @@ function devApi(base: string): Omit<Api, 'lastUsername'> {
     return post<T>(`/rpc/${name}`, args, asUser(), () => {
       // As when Supabase will not renew a session that has ended.
       if (session === sessionNow()) leave()
-    })
+    }, timeoutOf(name))
   }
 
   return {

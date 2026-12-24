@@ -320,6 +320,24 @@ progress.gem::-moz-progress-bar { background: var(--gem); }
 .switch > .button { flex: 1; min-width: 0; padding-inline: 8px; }
 .switch > [aria-pressed='true'], .stack > [aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: #fff; }
 
+/* The photo of a finished chore. */
+/* Side by side even on the narrowest phone, with most of the room for the main one. */
+.done-row > .button { flex: 999 1 5.25rem; width: auto; }
+.done-row > .button + .button { flex: 1 1 auto; max-width: 100%; padding-inline: 8px; font-size: 0.95rem; }
+.photo {
+  display: block;
+  max-width: 100%;
+  /* The buttons under it stay in sight, unless letters are large. */
+  max-height: max(9rem, min(55vh, 100vh - var(--around, 19rem)));
+  margin: 0 auto 12px;
+  border-radius: var(--radius-button);
+}
+.photo-wait { display: flex; align-items: center; justify-content: center; min-height: 12rem; background: var(--bg); color: var(--muted); }
+.photo-send { --around: 23.5rem; }
+.photo-about { font-size: 1rem; }
+.photo-back { display: block; margin-inline: auto; }
+.dialog:has(.photo) { max-width: 560px; }
+
 /* The parents' area. */
 .tabs a { position: relative; }
 .badge {
@@ -698,6 +716,7 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .approve-all { margin-block-end: 8px; padding: 16px; border: 2px solid var(--go); border-radius: var(--radius-card); background: #DDF2E7; }
 .approve-all p { margin: 0; }
 .approve-all .values { align-items: center; margin-block: 6px 12px; }
+.approve-all .photos { margin-block-end: 12px; font-size: 1rem; }
 .approve-all .button { width: 100%; min-height: 52px; font-size: 1.15rem; }
 .one-by-one { margin-block: 0 8px; }
 .switch.join { flex-wrap: wrap; margin-block: 8px 0; }
@@ -705,7 +724,7 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .join > .link { min-width: 44px; }
 .asks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--muted); font-size: 1rem; }
 .asks .values { flex-wrap: nowrap; gap: 5px; }
-.answers { display: flex; flex: 1 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.answers { display: flex; flex: 1 0 auto; max-width: 100%; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
 .answers > .button { flex: 1 1 auto; padding-inline: 16px; }
 .answers > .button-plain { border-color: var(--go); color: var(--go); }
 .answers > .link { min-width: 44px; }
@@ -758,6 +777,7 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .tick .icon { font-size: 1.5rem; }
 .tick-text { flex: 1 1 7rem; min-width: 0; line-height: 1.3; }
 .tick-text strong { font-weight: 500; }
+.tick-alone { margin-block-end: 16px; border-block-end: 0; padding-inline: 0; }
 .tick small { display: block; color: var(--muted); font-size: 0.95rem; }
 .tick .values { gap: 4px; }
 .tick .amount { padding-inline: 8px; font-size: 0.95rem; }

@@ -657,7 +657,8 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
 
   const faults = () => page.evaluate(() => ({
     wide: Math.max(0, document.documentElement.scrollWidth - innerWidth),
-    small: [...document.querySelectorAll('button, a, summary, input')]
+    // A tick is pressed anywhere on its line.
+    small: [...document.querySelectorAll('button, a, summary, input:not(.tick input), label.tick')]
       .map(e => ({ text: e.textContent || e.outerHTML, box: e.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 0 && (box.width < 43.9 || box.height < 43.9))
       .map(({ text, box }) => `${text} ${box.width}x${box.height}`),

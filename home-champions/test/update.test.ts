@@ -4,7 +4,8 @@ import { keepUpToDate } from '../src/update'
 function setup(controller: object | null) {
   const update = vi.fn(async () => {})
   const worker = Object.assign(new EventTarget(), { controller, getRegistration: async () => ({ update }) })
-  const page = Object.assign(new EventTarget(), { visibilityState: 'visible', busy: false, querySelector: () => (page.busy ? {} : null) })
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible', busy: false,
+    querySelector: (what: string) => (page.busy && /dialog\[open\].*\[data-open\]/.test(what) ? {} : null) })
   const reload = vi.fn()
   keepUpToDate(worker as any, page as any, reload)
   return {
@@ -26,7 +27,7 @@ test('a new version is loaded when the app comes back, not before', () => {
   expect(app.reload).toHaveBeenCalledTimes(1)
 })
 
-test('never while a form or a dialog is open, but the next time', () => {
+test('never while a form, a dialog or the camera is open, but the next time', () => {
   const app = setup({})
   app.newWorker()
   app.page.busy = true

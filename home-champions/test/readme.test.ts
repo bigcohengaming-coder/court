@@ -51,12 +51,13 @@ test('the password snippet changes nothing for an unknown user or a short passwo
 
 test('the guide names only what the app still has', () => {
   for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
-  const app = ['Welcome', 'Enter', 'Account', 'Install', 'Parents'].map(f => read(`src/screens/${f}.tsx`)).join() +
+  const app = ['Welcome', 'Enter', 'Account', 'Install', 'Parents', 'Board', 'PhotoSubmit'].map(f => read(`src/screens/${f}.tsx`)).join() +
     ['Approvals', 'Chores', 'Members', 'Settings', 'Starter'].map(f => read(`src/parents/${f}.tsx`)).join() + read('src/ui.tsx')
   for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'להמשיך עם Google', 'ליצור משתמש',
     'לפתוח את הבית', 'לשתף את הקוד', 'להצטרף שוב', 'המשתמש שלי',
     'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית',
-    'להעתיק את הקוד', 'אישורים', 'מתחילים כאן', 'רשימה מוכנה', 'אושרו בשבוע האחרון', 'לבטל אישור', 'פרטים ותזכורות', 'הקוד הסודי', 'להוריד גיבוי']) {
+    'להעתיק את הקוד', 'אישורים', 'מתחילים כאן', 'רשימה מוכנה', 'אושרו בשבוע האחרון', 'לבטל אישור', 'פרטים ותזכורות', 'הקוד הסודי', 'להוריד גיבוי',
+    'בוצע, עם תמונה', 'לצלם שוב', 'לבקש תמונה', 'לראות']) {
     expect(readme, name).toContain(name)
     expect(app, name).toContain(name)
   }
@@ -68,6 +69,11 @@ test('the guide says how Google is set up, and that every migration is run', () 
   expect(readme).toContain('לא לכבות את Confirm email')
   const last = readdirSync(join(import.meta.dirname, '../supabase/migrations')).sort().at(-1)!
   expect(readme).toContain(`עד \`${last}\``)
+})
+
+test('the guide says what happens to the photos', () => {
+  const photos = readme.slice(readme.indexOf('### תמונה של מטלה שהסתיימה')).split('\n## ')[0]
+  for (const said of ['רק הורים', '14 יום', 'מיקום', 'לא נכנסת לגיבוי', 'לא אנשים']) expect(photos).toContain(said)
 })
 
 test('the guide says to back up before an update, and how a phone gets the new version', () => {

@@ -8,6 +8,7 @@ import type { Act, ActiveState, Purchase, Task } from '../types'
 import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Section } from '../ui'
 import { Who } from '../screens/Avatar'
 import { Said, tasksOf } from './Entry'
+import { PhotoView } from './PhotoView'
 import { MEMBER_KINDS, namesakes } from './Members'
 import { lacks } from './Starter'
 
@@ -94,6 +95,7 @@ export function Approvals({ state, act, locked, shown, steps }: {
   const proposals = state.purchases.filter(p => p.status === 'proposed')
 
   const many = submitted.length > 1
+  const photos = submitted.filter(t => t.hasPhoto).length
 
   const [justApproved, setJustApproved] = useState<string | null>(null)
   const [batch, setBatch] = useState<Batch | null>(null)
@@ -104,8 +106,10 @@ export function Approvals({ state, act, locked, shown, steps }: {
   const heading = useRef<HTMLHeadingElement>(null)
   const [undoing, setUndoing] = useState<string | null>(null)
   const [closing, setClosing] = useState<string | null>(null)
+  const [looking, setLooking] = useState<string | null>(null)
   // Each is gone once it can no longer be done, which closes its dialog.
   const reject = submitted.find(t => t.id === rejecting)
+  const look = submitted.find(t => t.id === looking && t.hasPhoto)
   const cancel = prizes.find(p => p.id === cancelling)
   const undo = approved.find(t => t.id === undoing)
   const close = proposals.find(p => p.id === closing)
@@ -114,6 +118,7 @@ export function Approvals({ state, act, locked, shown, steps }: {
   // All that can move a button here: what waits, a warning that appears, and the bar.
   const guard = useListGuard(JSON.stringify([
     [...joins, ...submitted, ...asked, ...ours, ...prizes].map(x => x.id),
+    submitted.map(t => !!t.hasPhoto),
     asked.map(t => (balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice),
     joins.map(m => namesakes(members, m).map(x => [x.id, x.status])),
     proposals.map(p => p.id), approved.length > 0, fresh?.id, batch !== null, lacks(state), locked, shown
@@ -121,7 +126,10 @@ export function Approvals({ state, act, locked, shown, steps }: {
 
   const approve = async (t: Task) => {
     setBatch(null)
-    if ((await guard.act('approve_task', { p_task_id: t.id })).ok) setJustApproved(t.id)
+    if ((await guard.act('approve_task', { p_task_id: t.id })).ok) {
+      setLooking(null)
+      setJustApproved(t.id)
+    }
   }
   /** Those that this screen shows, and no other that arrives meanwhile. */
   const approveAll = async () => {
@@ -184,6 +192,7 @@ export function Approvals({ state, act, locked, shown, steps }: {
         <div class="approve-all" role="group" aria-label="כל המטלות שהסתיימו">
           <p><strong>{tasksOf(submitted.length)} מחכות לאישור.</strong></p>
           <p class="values"><Coins amount={total(submitted, 'personalValue')} /> לילדים, <Gems amount={total(submitted, 'groupValue')} /> לקופה</p>
+          {photos > 0 && <p class="photos"><span aria-hidden="true">📷</span> {photos === submitted.length ? 'כולן' : photos === 1 ? 'אחת מהן' : `${photos} מהן`} עם תמונה. כדאי להסתכל לפני שמאשרים.</p>}
           <Button aria-disabled={busy} onClick={() => { void approveAll() }}>{busy ? 'רק רגע...' : `לאשר את כל ה-${submitted.length}`}</Button>
         </div>
         <p class="quiet one-by-one">או אחת אחת:</p>
@@ -192,6 +201,7 @@ export function Approvals({ state, act, locked, shown, steps }: {
         <Item key={t.id} label={t.name} icon={t.icon} category={t.category} title={<bdi>{t.name}</bdi>}
           who={<>{who(t.assigneeId)} <span class="values"><Coins amount={t.personalValue} /> <Gems amount={t.groupValue} /></span></>}
           beside={<>
+            {t.hasPhoto && <Button variant="plain" onClick={() => setLooking(t.id)}><span aria-hidden="true">📷</span> לראות<span class="sr-only"> את התמונה</span></Button>}
             <Button variant={main} onClick={() => { void approve(t) }}>לאשר</Button>
             <button type="button" class="link" onClick={() => setRejecting(t.id)}>לדחות</button>
           </>} />
@@ -266,6 +276,10 @@ export function Approvals({ state, act, locked, shown, steps }: {
         </> : batch && <BatchSaid batch={batch} tasks={tasks} />}
       </Said>
       </div>
+
+      {/* Unlike the other dialogs, it does not come back once the area is unlocked. */}
+      <PhotoView task={locked ? undefined : look} act={act} who={look && who(look.assigneeId)} onClose={() => setLooking(null)}
+        onApprove={() => { void approve(look!) }} onReject={() => { setLooking(null); setRejecting(look!.id) }} />
 
       <Dialog open={reject !== undefined && !locked} title="להחזיר את המטלה?" onClose={unlessLocked(closeReject)}>
         <form onSubmit={sendBack}>

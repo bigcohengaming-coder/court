@@ -27,6 +27,8 @@ function ChoreForm({ chore, categories, act, onDone }: {
     chore && chore.buyoutPrice !== doubled(chore.personalValue) ? String(chore.buyoutPrice) : null)
   const [recurrence, setRecurrence] = useState<Chore['recurrence']>(chore?.recurrence ?? 'once')
   const [days, setDays] = useState(chore?.weekdays ?? [])
+  // Not known in a state from before there were photos, and then not sent.
+  const [needsPhoto, setNeedsPhoto] = useState(chore?.needsPhoto)
   const [errors, setErrors] = useState<Record<string, string>>({})
   // Saving again after a lost answer does not make a second one.
   const [requestId] = useState(() => crypto.randomUUID())
@@ -49,7 +51,7 @@ function ChoreForm({ chore, categories, act, onDone }: {
       return
     }
     const p = {
-      id: chore?.id, requestId, name, icon, category, recurrence, weekdays: days,
+      id: chore?.id, requestId, name, icon, category, recurrence, weekdays: days, needsPhoto,
       personalValue: Number(personal), groupValue: Number(group), buyoutPrice: price === null ? null : Number(price)
     }
     if ((await act('save_chore', { p })).ok) onDone()
@@ -92,8 +94,16 @@ function ChoreForm({ chore, categories, act, onDone }: {
         )}
         {errors.days && <p class="error">{errors.days}</p>}
       </fieldset>
+      <label class="tick tick-alone">
+        <input type="checkbox" checked={needsPhoto ?? false} onChange={e => setNeedsPhoto(e.currentTarget.checked)} />
+        <span class="icon" aria-hidden="true">📷</span>
+        <span class="tick-text">
+          <strong>לבקש תמונה</strong>
+          <small>מסיימים את המטלה רק עם תמונה של התוצאה. רק הורים רואים אותה.</small>
+        </span>
+      </label>
       {chore && (
-        <p class="quiet">השינויים יחולו על הפעמים הבאות, וגם על המטלה שבלוח אם היא עוד פנויה. מטלה שכבר נלקחה נשארת כמו שהייתה.</p>
+        <p class="quiet">השינויים יחולו על הפעמים הבאות, וגם על המטלה שבלוח אם היא עוד פנויה. מטלה שכבר נלקחה נשארת כמו שהייתה, חוץ מבקשת התמונה, שחלה מיד.</p>
       )}
       <div class="actions">
         <Button type="submit">לשמור</Button>
@@ -156,6 +166,7 @@ export function Chores({ state, act, locked, onList }: {
             <Entry key={c.id} label={c.name} icon={c.icon} category={c.category}
               about={<>
                 <span><bdi class="kind">{c.category}</bdi> · {whenOf(c)}</span>
+                {c.needsPhoto && <span><span aria-hidden="true">📷</span> עם תמונה</span>}
                 {task && <span>{task.status === 'open' ? 'פנויה בלוח' : <>אצל {who(task)}</>}</span>}
               </>}
               end={<><Coins amount={c.personalValue} /> <Gems amount={c.groupValue} /></>}>
