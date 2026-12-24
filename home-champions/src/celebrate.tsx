@@ -66,6 +66,10 @@ const joined = (a: Cheer, more: Cheer): Cheer => ({
 const FOR = 6000
 /** A tap this soon was meant for what lay there before. */
 const SETTLE = 300
+/** After it has closed, taps where it was still do nothing for this long. */
+const AFTER = 500
+/** What is left for reading, at least, on return to a card that was left. */
+const AGAIN = 3000
 
 /**
  * Shows it over the top of the screen, for a moment or until a tap, and never takes the focus.
@@ -79,6 +83,9 @@ export function Celebration({ state, loaded }: { state: ActiveState; loaded: num
   now.current = { state, loaded }
   /** Since the app was last opened or returned to. `after`: only a state that came later will do. */
   const visit = useRef({ after: 0, first: true }).current
+
+  const card = useRef<HTMLDivElement>(null)
+  const closed = useRef<{ box: DOMRect; until: number } | null>(null)
 
   const look = () => {
     const { state, loaded } = now.current
@@ -104,26 +111,54 @@ export function Celebration({ state, loaded }: { state: ActiveState; loaded: num
       visit.after = now.current.loaded
       visit.first = true
     }
+    // First of all, so that no button hears of a tap that was meant for the card.
+    const onClick = (e: MouseEvent) => {
+      const was = closed.current
+      if (!was || performance.now() > was.until) return
+      const { left, right, top, bottom } = was.box
+      if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    addEventListener('click', onClick, true)
     document.addEventListener('visibilitychange', onVisible)
     // Capturing, since a dialog's closing does not bubble.
     document.addEventListener('close', look, true)
     return () => {
+      removeEventListener('click', onClick, true)
       document.removeEventListener('visibilitychange', onVisible)
       document.removeEventListener('close', look, true)
     }
   }, [])
 
-  const close = () => { setShown(null); setBurst(0) }
+  const close = () => {
+    if (card.current) closed.current = { box: card.current.getBoundingClientRect(), until: performance.now() + AFTER }
+    setShown(null)
+    setBurst(0)
+  }
   useEffect(() => {
     if (!shown) return
-    const timer = setTimeout(close, FOR)
-    return () => clearTimeout(timer)
+    // Only the time that it is in sight counts.
+    let left = FOR, since = 0, timer: ReturnType<typeof setTimeout> | undefined
+    const run = () => {
+      clearTimeout(timer)
+      if (document.visibilityState === 'visible') {
+        since = performance.now()
+        timer = setTimeout(close, left)
+      } else left = Math.max(AGAIN, left - (performance.now() - since))
+    }
+    run()
+    document.addEventListener('visibilitychange', run)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', run)
+    }
   }, [shown?.at])
 
   return (
     <div class="cheer" data-testid="cheer" onClick={() => { if (shown && performance.now() - shown.at > SETTLE) close() }}>
       {burst > 0 && <Confetti key={burst} onEnd={() => setBurst(0)} />}
-      <div class={shown ? 'cheer-card' : undefined}>
+      <div ref={card} class={shown ? 'cheer-card' : undefined}>
         {/* Always there, so that screen readers hear what appears in it. */}
         <div role="status" aria-atomic="true">
           {shown && <>

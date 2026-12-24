@@ -83,6 +83,8 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
   const push = usePush()
   const vapidKey = state.vapidPublicKey ?? null
 
+  // To save for the same prize again is only noted on the phone, and still changes the hero's card.
+  const [, setAgain] = useState(0)
   // A card that changes, leaves or arrives, the hero's too, moves the buttons below it.
   const guard = useListGuard(JSON.stringify([
     mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push), heroShape(state)
@@ -94,7 +96,7 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
 
   return (
     <>
-      <Hero state={state} act={act} go={go} />
+      <Hero state={state} act={act} go={go} onAgain={() => setAgain(n => n + 1)} />
 
       <PushCard push={push} vapidKey={vapidKey} />
 

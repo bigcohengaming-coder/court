@@ -22,6 +22,12 @@ async function open(page: Page, who: Person, tab = 'board') {
 const recorded = (page: Page, who: Person) =>
   expect.poll(() => page.evaluate(id => localStorage.getItem(`hc.seen.${id}`), who.memberId)).not.toBeNull()
 
+/** As when the phone is locked, or another app is opened. */
+const show = (page: Page, how: 'hidden' | 'visible') => page.evaluate(how => {
+  Object.defineProperty(document, 'visibilityState', { value: how, configurable: true })
+  document.dispatchEvent(new Event('visibilitychange'))
+}, how)
+
 /** A task that the child has finished, waiting for a parent. */
 async function finished(home: Home, who: Person, name: string, personalValue = 10, category = 'כביסה') {
   const id = await home.addTask({ name, personalValue, category })
@@ -197,6 +203,67 @@ test('a prize that was bought before can be the goal, and a goal can be cleared'
   expect(await home.sql('select goal_prize_id from public.members where id = $1', [noa.memberId])).toEqual([{ goal_prize_id: null }])
 })
 
+test('a prize bought before is not a goal reached, also when the answer to choosing it was lost', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const prize = await home.addPrize({ name: 'גלידה', kind: 'personal', price: 30 })
+  await home.give(40, noa)
+  await noa.rpc('buy_prize', { p_prize_id: prize, p_request_id: crypto.randomUUID() })
+  await open(page, noa, 'prizes')
+  await page.route('**/rpc/set_goal', async route => {
+    await route.fetch()
+    await route.abort('internetdisconnected')
+  }, { times: 1 })
+  await card(page, 'גלידה').getByRole('button', { name: 'לסמן כיעד' }).click()
+  await expect(card(page, 'גלידה').getByRole('button', { name: 'היעד שלי' })).toBeVisible()
+  await page.getByRole('link', { name: 'לוח' }).click()
+  await expect(balances(page)).toContainText('חסרים עוד 20 🪙')
+})
+
+test('a goal that was bought is still so a month later, and saving again moves no button under a finger', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const prize = await home.addPrize({ name: 'גלידה', kind: 'personal', price: 30 })
+  await noa.rpc('claim_task', { p_task_id: await home.addTask({ name: 'קיפול כביסה' }) })
+  await home.give(40, noa)
+  await noa.rpc('set_goal', { p_prize_id: prize })
+  await open(page, noa)
+  await noa.rpc('buy_prize', { p_prize_id: prize, p_request_id: crypto.randomUUID() })
+  await home.owner.rpc('mark_given', { p_purchase_id: (await home.sql('select id from public.purchases'))[0].id })
+  await expect(balances(page)).toContainText('היעד הושג: גלידה')
+  await page.waitForTimeout(500)
+  await home.sql(`update public.purchases set given_at = given_at - interval '31 days'`)
+  await page.reload()
+  await home.give(1, noa)
+  await expect(balances(page)).toContainText('11 🪙')
+  await expect(balances(page)).toContainText('היעד הושג: גלידה')
+
+  await page.waitForTimeout(700)
+  // A tap at the very moment that the card changes its height.
+  await page.evaluate(() => {
+    const button = (words: string) => [...document.querySelectorAll('button')].find(b => b.textContent!.includes(words))!
+    new MutationObserver((_, me) => {
+      me.disconnect()
+      button('בוצע!').click()
+      document.body.dataset.tapped = 'yes'
+    }).observe(document.querySelector('.tiles')!, { childList: true, subtree: true })
+    button('לחסוך שוב').click()
+  })
+  await expect(page.locator('body')).toHaveAttribute('data-tapped', 'yes')
+  await expect(balances(page)).toContainText('חסרים עוד 19 🪙')
+  await page.waitForTimeout(400)
+  expect(await home.sql('select status from public.tasks')).toEqual([{ status: 'claimed' }])
+})
+
+test('the focus shows on the light tiles as well as on the dark card', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await home.addPrize({ name: 'גלידה', kind: 'personal', price: 30 })
+  await open(page, home.kids[0])
+  const ring = (of: ReturnType<Page['locator']>) => of.evaluate(e => { (e as HTMLElement).focus({ focusVisible: true } as FocusOptions); return getComputedStyle(e).outlineColor })
+  expect(await ring(balances(page).getByRole('link'))).toBe('rgb(31, 95, 214)')
+  expect(await ring(hero(page).getByRole('button', { name: 'לבחור תמונה' }))).toBe('rgb(255, 192, 46)')
+})
+
 test('the pot shows the way to the nearest family prize, and one that can be proposed', async ({ page, request }) => {
   const home = await makeHome(request)
   const [noa, itay] = home.kids
@@ -291,19 +358,15 @@ test('while the app is out of sight nothing is celebrated, and on return it is',
   const task = await finished(home, noa, 'קיפול כביסה')
   await open(page, noa)
   await recorded(page, noa)
-  const show = (how: 'hidden' | 'visible') => page.evaluate(how => {
-    Object.defineProperty(document, 'visibilityState', { value: how, configurable: true })
-    document.dispatchEvent(new Event('visibilitychange'))
-  }, how)
-  await show('hidden')
+  await show(page, 'hidden')
   await approve(home, task)
   await expect(balances(page)).toContainText('10 🪙')
   await page.waitForTimeout(300)
   await expect(cheer(page)).toHaveText('')
-  await show('visible')
+  await show(page, 'visible')
   await expect(cheer(page)).toContainText('בזמן שלא היית: המטלה קיפול כביסה אושרה, 10 מטבעות')
   await expect(page.locator('canvas')).toHaveCount(1)
-  await show('hidden')
+  await show(page, 'hidden')
   await expect(page.locator('canvas')).toHaveCount(0)
 })
 
@@ -374,6 +437,52 @@ test('with the storage full, all works and nothing repeats while the app is open
   await expect(card(page, 'שטיפת כלים')).toBeVisible()
   await page.waitForTimeout(300)
   await expect(cheer(page)).toHaveText('')
+})
+
+for (const how of ['by a tap', 'by itself'] as const) {
+  test(`a celebration that closed ${how} leaves what was under it alone for a moment`, async ({ page, request }) => {
+    const home = await makeHome(request)
+    const [noa] = home.kids
+    const task = await finished(home, noa, 'קיפול כביסה')
+    for (let i = 1; i <= 8; i++) await home.addTask({ name: `מטלה ${i}` })
+    await open(page, noa)
+    await recorded(page, noa)
+    await approve(home, task)
+    await expect(cheer(page)).toContainText('קיפול כביסה')
+    // "אני על זה!" is brought to lie right under the ✕.
+    const cross = cheer(page).getByRole('button', { name: 'סגירה' })
+    await page.waitForTimeout(700)
+    const at = await cross.boundingBox().then(b => ({ x: b!.x + b!.width / 2, y: b!.y + b!.height / 2 }))
+    const claim = card(page, 'מטלה 3').getByRole('button', { name: 'אני על זה!' })
+    await claim.evaluate((e, y) => { const b = e.getBoundingClientRect(); scrollBy(0, b.top + b.height / 2 - y) }, at.y)
+    if (how === 'by a tap') await page.touchscreen.tap(at.x, at.y)
+    await page.waitForFunction(() => !document.querySelector('.cheer-close'), null, { polling: 'raf', timeout: 9000 })
+    if (how === 'by a tap') await page.waitForTimeout(120)
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.textContent, at)).toBe('אני על זה!')
+    await page.touchscreen.tap(at.x, at.y)
+    await page.waitForTimeout(500)
+    const taken = () => home.sql(`select name from public.tasks where status = 'claimed'`)
+    expect(await taken()).toEqual([])
+    // And then it can be pressed again.
+    await page.touchscreen.tap(at.x, at.y)
+    await expect.poll(taken).toEqual([{ name: 'מטלה 3' }])
+  })
+}
+
+test('a celebration waits for whoever left in the middle of it', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const task = await finished(home, noa, 'קיפול כביסה')
+  await open(page, noa)
+  await recorded(page, noa)
+  await approve(home, task)
+  await expect(cheer(page)).toContainText('קיפול כביסה')
+  await show(page, 'hidden')
+  await page.waitForTimeout(6500)
+  await show(page, 'visible')
+  await page.waitForTimeout(1000)
+  await expect(cheer(page)).toContainText('קיפול כביסה')
+  await expect(cheer(page)).toHaveText('', { timeout: 7000 })
 })
 
 // ------------------------------------------------------------------------- badges

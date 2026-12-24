@@ -128,8 +128,8 @@ test('no goal, or one whose prize is gone, asks for one, when there is something
 test('a goal that was bought says so, but not for a purchase from before it was chosen, or of someone else', () => {
   expect(goalOf(home({ purchases: [bought('p1', 'ice')] }))).toMatchObject({ is: 'bought', prize: { id: 'ice' } })
   expect(goalOf(home({ purchases: [bought('p1', 'ice', { status: 'given' })] }))).toMatchObject({ is: 'bought' })
-  expect(goalOf(home({ purchases: [bought('p1', 'ice')] }), ['p1'])).toMatchObject({ is: 'short' })
-  expect(goalOf(home({ purchases: [bought('p1', 'ice'), bought('p2', 'ice')] }), ['p1'])).toMatchObject({ is: 'bought' })
+  expect(goalOf(home({ purchases: [bought('p1', 'ice')] }), { before: ['p1'] })).toMatchObject({ is: 'short' })
+  expect(goalOf(home({ purchases: [bought('p1', 'ice'), bought('p2', 'ice')] }), { before: ['p1'] })).toMatchObject({ is: 'bought' })
   expect(goalOf(home({ purchases: [bought('p1', 'ice', { requestedBy: 'itay' })] }))).toMatchObject({ is: 'short' })
 })
 

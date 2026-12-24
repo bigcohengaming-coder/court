@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { configured } from './api'
 import { Celebration } from './celebrate'
 import { messageFor } from './errors'
+import { rememberBought } from './goal'
 import { useKeepPush } from './push'
 import { Board } from './screens/Board'
 import { Champions } from './screens/Champions'
@@ -61,6 +62,7 @@ function Tabs({ state, loaded, act }: { state: ActiveState; loaded: number; act:
   const current = tabs.find(t => t.id === tab) ?? tabs[0]
   // Shows with the area locked too, so that a parent knows there is a reason to open it.
   const waiting = state.me.role === 'parent' ? waitingCount(state) : 0
+  useEffect(() => rememberBought(state), [state])
   return (
     <>
       <main><current.Screen state={state} act={act} go={go} /></main>

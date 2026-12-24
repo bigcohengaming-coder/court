@@ -1,10 +1,10 @@
 import { useState } from 'preact/hooks'
+import { noteGoal } from '../goal'
 import { useListGuard } from '../guard'
 import { useRequests } from '../requests'
 import type { Act, ActiveState, Prize, Purchase } from '../types'
 import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
 import { Who } from './Avatar'
-import { noteGoal } from './Hero'
 
 type CardProps = {
   prize: Prize
@@ -118,8 +118,9 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
     && !proposals.some(p => p.prizeId === z.id))
   const refused = proposals.find(p => p.id === refusing && !p.votes.includes(me.id))
 
-  const setGoal = async (id: string | null) => {
-    if ((await guard.act('set_goal', { p_prize_id: id })).ok && id) noteGoal(state, id)
+  const setGoal = (id: string | null) => {
+    if (id) noteGoal(state, id)
+    void guard.act('set_goal', { p_prize_id: id })
   }
 
   const shelf = (kind: Prize['kind'], title: string) => {
@@ -133,7 +134,7 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
             proposed={proposals.some(p => p.prizeId === z.id)}
             onBuy={() => { requests.begin(z.id); setBuying(z.id) }}
             goal={z.id === goalPrizeId}
-            onGoal={child && kind === 'personal' ? () => { void setGoal(z.id === goalPrizeId ? null : z.id) } : undefined} />
+            onGoal={child && kind === 'personal' ? () => setGoal(z.id === goalPrizeId ? null : z.id) : undefined} />
         ))}
         {!list.length && (
           <p class="blank">{child ? 'עוד אין כאן פרסים. אפשר לבקש מההורים להוסיף.' : 'עוד אין כאן פרסים. מוסיפים בלשונית ״הורים״.'}</p>

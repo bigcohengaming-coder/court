@@ -1,7 +1,6 @@
 // The card on top of the board: who I am, how far I have come, and what the coins lead to.
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
-import { keep, recall } from '../kept'
+import { goalNote, noteGoal } from '../goal'
 import { goalOf, levelOf, potOf } from '../progress'
 import type { Act, ActiveState, Prize } from '../types'
 import { Button, Coins, Gems, Missing, Name } from '../ui'
@@ -9,22 +8,6 @@ import { Avatar, AvatarPicker } from './Avatar'
 
 /** To another tab. */
 export type Go = (tab: string) => void
-
-// ------------------------------------------------------------------------- the goal
-
-// The server does not say when a prize became the goal, so the phone notes what was bought before.
-const noteName = (state: ActiveState) => `hc.goal.${state.me.id}`
-
-/** For when a prize becomes the goal, or becomes it again. */
-export function noteGoal(state: ActiveState, prizeId: string) {
-  const before = state.purchases.filter(p => p.prizeId === prizeId && p.requestedBy === state.me.id).map(p => p.id)
-  keep(noteName(state), { prizeId, before })
-}
-
-function boughtBefore(state: ActiveState): string[] {
-  const note = recall(noteName(state)) as { prizeId?: string; before?: string[] } | null
-  return note?.prizeId === state.goalPrizeId && Array.isArray(note?.before) ? note.before : []
-}
 
 // ------------------------------------------------------------------------- what the coins lead to
 
@@ -35,9 +18,9 @@ function ToPrizes({ go, children }: { go: Go; children: ComponentChildren }) {
 const Title = ({ prize }: { prize: Prize }) =>
   <span class="way-name"><span aria-hidden="true">{prize.icon}</span> <bdi>{prize.name}</bdi></span>
 
-function GoalWay({ state, go }: { state: ActiveState; go: Go }) {
-  const [, again] = useState(0)
-  const goal = goalOf(state, boughtBefore(state))
+/** `onAgain`: the goal has changed, though the state has not. */
+function GoalWay({ state, go, onAgain }: { state: ActiveState; go: Go; onAgain: () => void }) {
+  const goal = goalOf(state, goalNote(state))
   if (!goal) return null
   if (goal.is === 'none') {
     return <ToPrizes go={go}><span class="way-name">לאיזה פרס חוסכים?</span><span class="way-do">⭐ לבחור יעד</span></ToPrizes>
@@ -48,7 +31,7 @@ function GoalWay({ state, go }: { state: ActiveState; go: Go }) {
       <div class="way">
         <span class="way-name"><span aria-hidden="true">🎉</span> היעד הושג: <bdi>{prize.name}</bdi></span>
         <Button onClick={() => go('prizes')}>לבחור יעד חדש</Button>
-        <button type="button" class="link" onClick={() => { noteGoal(state, prize.id); again(n => n + 1) }}>לחסוך שוב</button>
+        <button type="button" class="link" onClick={() => { noteGoal(state, prize.id); onAgain() }}>לחסוך שוב</button>
       </div>
     )
   }
@@ -101,11 +84,11 @@ const Waiting = ({ tasks }: { tasks: number }) => (
 
 /** Changes whenever the card may have grown or shrunk, which moves whatever is under it. */
 export const heroShape = (state: ActiveState) => {
-  const goal = goalOf(state, boughtBefore(state)), { next, ready } = potOf(state)
+  const goal = goalOf(state, goalNote(state)), { next, ready } = potOf(state)
   return [goal && [goal.is, 'prize' in goal && goal.prize], next, ready, (state.stats?.[state.me.id]?.streak ?? 0) > 0]
 }
 
-export function Hero({ state, act, go }: { state: ActiveState; act: Act; go: Go }) {
+export function Hero({ state, act, go, onAgain }: { state: ActiveState; act: Act; go: Go; onAgain: () => void }) {
   const { me, members, tasks, balances, rankings, stats } = state
   const child = me.role === 'child'
   const children = members.filter(m => m.role === 'child' && m.status === 'active')
@@ -134,7 +117,7 @@ export function Hero({ state, act, go }: { state: ActiveState; act: Act; go: Go 
         {child && (
           <div class="tile">
             <p class="tile-top">שלי <Coins pops amount={balances.personal[me.id] ?? 0} /></p>
-            <GoalWay state={state} go={go} />
+            <GoalWay state={state} go={go} onAgain={onAgain} />
           </div>
         )}
         <div class="tile">

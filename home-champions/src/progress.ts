@@ -1,5 +1,6 @@
 // What the board makes of coins and statistics: levels, badges, goals, and how members and kinds of
 // chores look.
+import type { GoalNote } from './goal'
 import type { ActiveState, Member, Prize, Stats } from './types'
 
 /** Where level n starts: 0, 50, 150, 300, 500... */
@@ -46,15 +47,15 @@ export type Goal = { is: 'none' } | { is: 'short' | 'enough' | 'bought'; prize: 
 /**
  * What the child saves for. Null when there is nothing to say: no prize to choose, or a state cached
  * before there were goals. A prize that was bought stays the goal, until another is chosen.
- * `before`: ids of purchases from before it became the goal, which do not count.
+ * `note`: what the phone knows of it. Purchases from before it became the goal do not count.
  */
-export function goalOf({ me, prizes, purchases, balances, goalPrizeId }: ActiveState, before: string[] = []): Goal | null {
+export function goalOf({ me, prizes, purchases, balances, goalPrizeId }: ActiveState, note: GoalNote = {}): Goal | null {
   if (goalPrizeId === undefined) return null
   const personal = prizes.filter(z => z.kind === 'personal')
   const prize = personal.find(z => z.id === goalPrizeId)
   if (!prize) return personal.length ? { is: 'none' } : null
   const missing = Math.max(0, prize.price - (balances.personal[me.id] ?? 0))
-  const bought = purchases.some(p => p.prizeId === prize.id && p.requestedBy === me.id && !before.includes(p.id))
+  const bought = note.bought || purchases.some(p => p.prizeId === prize.id && p.requestedBy === me.id && !note.before?.includes(p.id))
   return { is: bought ? 'bought' : missing ? 'short' : 'enough', prize, missing }
 }
 

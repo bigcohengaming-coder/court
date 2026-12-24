@@ -410,6 +410,7 @@ legend { font-weight: 600; margin-block-end: 4px; padding: 0; }
   color: #fff;
 }
 .hero :focus-visible { outline-color: var(--coin); }
+.tile :focus-visible { outline-color: var(--gem); }
 .hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-block-end: 10px; padding-inline: 4px; }
 .hero-who { flex: 1 1 9.5rem; min-width: 0; }
 .hero-who h2 { font-size: 1.55rem; margin-block: 2px 8px; }
