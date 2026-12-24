@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AppError, messageFor } from '../src/errors'
-import { createStore } from '../src/state'
+import { createStore, followUser } from '../src/state'
 import type { State } from '../src/types'
 
 function deferred<T = unknown>() {
@@ -211,6 +211,24 @@ describe('a change of user', () => {
     store.userChanged('A')
     expect(store.get().state).toEqual({ me: null })
     expect(loads).toHaveLength(2)
+  })
+
+  it('sees the sign-out of someone who had signed in before the app began to listen', async () => {
+    const { store, loads, cache } = setup(null, { user: null })
+    let who: string | null = 'A', tell = () => {}
+    followUser(store, {
+      storedUserId: () => who,
+      onAuthChange: cb => { tell = () => cb(who); return () => {} }
+    })
+    void store.refresh()
+    loads.at(-1)!.resolve(pending)
+    await tick()
+    expect(store.get().state).toEqual(pending)
+
+    who = null
+    tell()
+    expect(store.get().state).toBeNull()
+    expect(cache()).toBeNull()
   })
 })
 

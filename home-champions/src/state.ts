@@ -1,6 +1,6 @@
 // The one copy of the home's state on this phone: loaded, cached, kept fresh and acted on.
 import { useEffect, useState } from 'preact/hooks'
-import { api } from './api'
+import { api, type Api } from './api'
 import { codeOf, messageFor } from './errors'
 import { saveAgain } from './push'
 import { isActive, type Act, type ActResult, type State } from './types'
@@ -162,6 +162,15 @@ export const createAppStore = () => createStore({
   cache: localCache
 })
 
+/** Tells the store who is signed in, from now on. */
+export function followUser(store: Pick<ReturnType<typeof createStore>, 'userChanged'>, auth: Pick<Api, 'onAuthChange' | 'storedUserId'>) {
+  const off = auth.onAuthChange(store.userChanged)
+  // A return from Google can be done before this, and its event is gone. Without knowing who came in,
+  // the store would take their sign-out for no change, and go on showing their home.
+  store.userChanged(auth.storedUserId())
+  return off
+}
+
 /** Call once, at the top of the app. */
 export function useAppState() {
   const [store] = useState(createAppStore)
@@ -175,7 +184,7 @@ export function useAppState() {
     addEventListener('online', refresh)
     addEventListener('offline', store.markStale)
     document.addEventListener('visibilitychange', onVisible)
-    const offAuth = api.onAuthChange(store.userChanged)
+    const offAuth = followUser(store, api)
     refresh()
     return () => {
       unsubscribe()
