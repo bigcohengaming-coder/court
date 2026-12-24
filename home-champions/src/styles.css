@@ -325,13 +325,15 @@ progress.gem::-moz-progress-bar { background: var(--gem); }
 .badge {
   position: absolute;
   inset-block-start: 2px;
-  inset-inline-start: calc(50% + 11px);
-  min-width: 1.5rem;
+  /* Held at its far side, so that a longer number, or a larger letter, grows over the picture and
+     not off the screen. */
+  inset-inline-end: max(2px, calc(50% - 35px));
+  min-width: 1.65em;
   padding-inline: 6px;
   border-radius: 999px;
   background: var(--danger);
   color: #fff;
-  font: 600 0.9rem/1.5rem var(--heading);
+  font: 600 min(0.9rem, 4.5vw)/1.65 var(--heading);
   text-align: center;
 }
 .wide { margin-block-end: 12px; }
@@ -378,6 +380,7 @@ legend { font-weight: 600; margin-block-end: 4px; padding: 0; }
   border-radius: var(--radius-button);
 }
 .undo-bar > span { min-width: 0; }
+.undo-bar small { display: block; font-size: 0.95rem; }
 .undo-bar > .button { flex: none; color: var(--ink); }
 
 /* ---------------------------------------------------------------------- the game */
@@ -694,9 +697,12 @@ progress::-moz-progress-bar { border-radius: 999px; }
 /* What waits for a parent. */
 .approve-all { margin-block-end: 8px; padding: 16px; border: 2px solid var(--go); border-radius: var(--radius-card); background: #DDF2E7; }
 .approve-all p { margin: 0; }
-.approve-all .quiet { margin-block-start: 12px; }
 .approve-all .values { align-items: center; margin-block: 6px 12px; }
 .approve-all .button { width: 100%; min-height: 52px; font-size: 1.15rem; }
+.one-by-one { margin-block: 0 8px; }
+.switch.join { flex-wrap: wrap; margin-block: 8px 0; }
+.join > .button { flex: 1 0 auto; }
+.join > .link { min-width: 44px; }
 .asks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--muted); font-size: 1rem; }
 .asks .values { flex-wrap: nowrap; gap: 5px; }
 .answers { display: flex; flex: 1 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }

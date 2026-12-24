@@ -3,7 +3,8 @@ import type { RefObject } from 'preact'
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks'
 import type { Act } from './types'
 
-const SETTLE = 600
+/** How long a thing that has just moved or appeared takes no taps. */
+export const SETTLE = 600
 
 /**
  * For a list of things that are answered with a tap. `shape` must change whenever its buttons may

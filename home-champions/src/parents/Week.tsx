@@ -19,7 +19,7 @@ export function Week({ state: { members, stats, balances } }: { state: ActiveSta
               <span class="grow">
                 <strong><bdi>{c.name}</bdi></strong>
                 <span class="week-did">
-                  <span>{doneWeek ? tasksOf(doneWeek) : 'עוד אין מטלות'}</span>
+                  <span>{doneWeek ? tasksOf(doneWeek) : 'עוד לא אושרו מטלות השבוע'}</span>
                   {streak > 0 && <span><span aria-hidden="true">🔥</span> {streak > 1 ? `${streak} ימים ברצף` : 'יום אחד ברצף'}</span>}
                 </span>
               </span>

@@ -31,7 +31,12 @@ test('with the starting set, a small prize takes a child days, and a family even
   const price = (name: string) => READY_PRIZES.find(p => p.name === name)!.price
   for (const small of READY_PRIZES.filter(p => p.kind === 'personal' && p.start)) {
     expect(small.price / childDay, small.name).toBeGreaterThan(2.5)
-    expect(small.price / childDay, small.name).toBeLessThan(9)
+    expect(small.price / childDay, small.name).toBeLessThan(6)
+  }
+  // What is bought takes longer, and still less than three weeks.
+  for (const bought of ['יוגורט', 'גלידה גולדה', 'משקה ריבר']) {
+    expect(price(bought) / childDay, bought).toBeGreaterThan(9)
+    expect(price(bought) / childDay, bought).toBeLessThan(21)
   }
   for (const evening of ['ערב פיצה', 'ערב סושי']) {
     expect(price(evening) / familyWeek, evening).toBeGreaterThan(1)
@@ -39,6 +44,16 @@ test('with the starting set, a small prize takes a child days, and a family even
   }
   // No chore pays for a prize by itself.
   expect(Math.max(...READY_CHORES.map(c => c.personalValue))).toBeLessThan(Math.min(...READY_PRIZES.map(p => p.price)))
+})
+
+test('what costs a parent money is on one scale, of about 5 coins for a shekel', () => {
+  const shekels = { 'חטיף לבחירה': 5, 'גלידה גולדה': 18, 'יוגורט': 20, '20 שקלים לבזבוז': 20, 'משקה ריבר': 26, 'ספר או משחק חדש': 60 }
+  for (const [name, cost] of Object.entries(shekels)) {
+    expect(READY_PRIZES.find(p => p.name === name)!.price / cost, name).toBeCloseTo(5, 1)
+  }
+  // Ticked at first: a snack, and what costs nothing.
+  expect(READY_PRIZES.filter(p => p.kind === 'personal' && p.start).map(p => p.name)).toEqual(
+    ['חטיף לבחירה', 'עוד חצי שעה מסך', 'לבחור מה אוכלים בערב', 'לישון מאוחר בסוף השבוע'])
 })
 
 test('recurrence in words', () => {

@@ -1,5 +1,5 @@
 // The small pieces every screen is made of. Their looks are in styles.css.
-import { createContext, type ButtonHTMLAttributes, type ComponentChildren, type InputHTMLAttributes } from 'preact'
+import { createContext, type ButtonHTMLAttributes, type ComponentChildren, type InputHTMLAttributes, type Ref } from 'preact'
 import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks'
 import type { ActResult, ActiveState, Member } from './types'
 
@@ -99,11 +99,14 @@ export function Toast({ toast, onDone }: { toast: ToastMessage; onDone: () => vo
   return <ToastRegion toast={toast} />
 }
 
-export function Section({ title, class: extra = '', children }: { title: string; class?: string; children: ComponentChildren }) {
+/** `headingRef`: for moving the focus to the title, when what had it is gone. */
+export function Section({ title, class: extra = '', headingRef, children }: {
+  title: string; class?: string; headingRef?: Ref<HTMLHeadingElement>; children: ComponentChildren
+}) {
   const heading = useId()
   return (
     <section class={extra} aria-labelledby={heading}>
-      <h2 id={heading}>{title}</h2>
+      <h2 id={heading} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h2>
       {children}
     </section>
   )

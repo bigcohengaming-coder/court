@@ -1,6 +1,7 @@
 // Setting a home up without typing: ready-made lists to tick, and the first steps that lead to them.
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { messageFor } from '../errors'
+import { SETTLE } from '../guard'
 import { KINDS, READY_CHORES, READY_PRIZES, whenOf, type ReadyChore, type ReadyPrize } from '../ready-made'
 import type { Act, ActiveState } from '../types'
 import { Button, Coins, Dialog, Gems, Section } from '../ui'
@@ -38,6 +39,15 @@ export function Starter({ what, state, act, locked, onDone, onClose }: {
   // The answer was lost, and the state that came after it says that they are in.
   useEffect(() => { if (error && !picked.length) onDone('כל מה שסימנתם כבר ברשימה.') }, [error, picked.length])
 
+  // The second tap of a double tap on what opened it lands here. A click from the keyboard has no detail.
+  const opened = useRef(performance.now())
+  useEffect(() => { if (!locked) opened.current = performance.now() }, [locked])
+  const tooSoon = (e: MouseEvent) => {
+    if (!e.detail || performance.now() - opened.current > SETTLE) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
   const tick = (x: Item) => {
     const next = new Set(ticked)
     if (!next.delete(x.name)) next.add(x.name)
@@ -60,7 +70,7 @@ export function Starter({ what, state, act, locked, onDone, onClose }: {
 
   return (
     <Dialog open={!locked} title={title} onClose={() => { if (!locked) onClose() }}>
-      <form onSubmit={add}>
+      <form onSubmit={add} onClickCapture={tooSoon}>
         <p>{suggested ? 'סימנו כמה להתחלה. ' : ''}מסמנים מה מתאים לבית שלכם. אחר כך אפשר לשנות כל דבר.</p>
         {groupsOf(what).map(([group, list]) => (
           <fieldset key={group} class="ticks">

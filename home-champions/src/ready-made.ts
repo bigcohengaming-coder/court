@@ -61,18 +61,20 @@ export const READY_CHORES = [
 const prize = (kind: Prize['kind'], icon: string, name: string, price: number, start = false): ReadyPrize =>
   ({ name, icon, kind, price, start })
 
+/** What costs a parent money is about 5 coins for a shekel, so that nobody buys the cheaper way
+ * round. Those that cost nothing go by how special they are. Family prizes are in the pot's gems. */
 export const READY_PRIZES = [
-  prize('personal', '🍫', 'חטיף לבחירה', 25),
-  prize('personal', '🥤', 'משקה ריבר', 30, START),
+  prize('personal', '🍫', 'חטיף לבחירה', 25, START),
   prize('personal', '🎮', 'עוד חצי שעה מסך', 30, START),
   prize('personal', '🍝', 'לבחור מה אוכלים בערב', 30, START),
-  prize('personal', '🌙', 'לישון מאוחר בסוף השבוע', 40),
-  prize('personal', '🍨', 'יוגורט', 40),
-  prize('personal', '🍦', 'גלידה גולדה', 60, START),
+  prize('personal', '🌙', 'לישון מאוחר בסוף השבוע', 40, START),
   prize('personal', '🏕️', 'לארח חברים ללילה', 80),
+  prize('personal', '🍦', 'גלידה גולדה', 90),
+  prize('personal', '🍨', 'יוגורט', 100),
   prize('personal', '💵', '20 שקלים לבזבוז', 100),
   prize('personal', '🚲', 'זמן מיוחד עם הורה אחד', 100),
-  prize('personal', '📖', 'ספר או משחק חדש', 150),
+  prize('personal', '🥤', 'משקה ריבר', 130),
+  prize('personal', '📖', 'ספר או משחק חדש', 300),
   prize('family', '🎲', 'משחק קופסה', 40, START),
   prize('family', '🥞', 'פנקייקים בבוקר', 60),
   prize('family', '🎬', 'ערב סרט', 80, START),

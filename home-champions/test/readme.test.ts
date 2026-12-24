@@ -70,6 +70,13 @@ test('the guide says how Google is set up, and that every migration is run', () 
   expect(readme).toContain(`עד \`${last}\``)
 })
 
+test('the guide says to back up before an update, and how a phone gets the new version', () => {
+  const update = readme.slice(readme.indexOf('**בעדכון של פרויקט קיים:**')).split('\n')[0]
+  expect(update).toContain('גיבוי')
+  expect(update.indexOf('גיבוי')).toBeLessThan(update.indexOf('המיגרציות'))
+  expect(readme).toMatch(/גרסה חדשה.*״לוח״.*יוצאים מהאפליקציה/s)
+})
+
 test('the PIN snippet sets a new PIN and clears the block', async () => {
   const { owner } = await makeHome(db, [])
   const unlock = (p_pin: string) => owner.rpc('parent_unlock', { p_pin })

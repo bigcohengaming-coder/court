@@ -1,5 +1,5 @@
 // The parents' area in version 2: all at once, the week, ready-made lists, and its four parts.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { makeHome, signIn, toPart, unfold, type Person } from './home.ts'
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
@@ -41,6 +41,13 @@ const dropAnswer = (page: Page, name: string) => page.route(`**/rpc/${name}`, as
   await route.fetch()
   await route.abort('internetdisconnected')
 }, { times: 1 })
+
+/** A list that has just opened does not take taps for a moment either. */
+async function openList(page: Page, button: Locator) {
+  await button.click()
+  await expect(dialog(page)).toBeVisible()
+  await page.waitForTimeout(700)
+}
 
 // ------------------------------------------------------------------------- all at once
 
@@ -100,6 +107,31 @@ test('approve all acts on what was on the screen, and says what others did meanw
   await all(page).click()
   await expect(said(page)).toContainText('המטלות האלה כבר לא חיכו לאישור')
   expect(await paid(home)).toEqual({ n: 2, sum: 20 })
+})
+
+test('after approve all: where to undo is said, and the focus goes to the title of the section', async ({ page, request }) => {
+  const home = await makeHome(request)
+  for (const name of ['א', 'ב', 'ג']) await finished(home, home.kids[0], name)
+  await open(page, home.owner)
+  // The cards it speaks of are below the box, and so are these words.
+  await expect(waiting(page)).toContainText('או אחת אחת:')
+  await expect(waiting(page).getByRole('group', { name: 'כל המטלות שהסתיימו' })).not.toContainText('או אחת אחת')
+  await all(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(said(page)).toContainText('לביטול: ״אושרו בשבוע האחרון״')
+  await expect(all(page)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'מחכה לכם' })).toBeFocused()
+})
+
+test('with a request to join, approve all is still on the first screen of a small phone', async ({ page, request }) => {
+  const home = await makeHome(request)
+  for (const name of ['א', 'ב']) await finished(home, home.kids[0], name)
+  await (await home.member()).rpc('join_household', { p_code: home.joinCode, p_name: 'תמר' })
+  await page.setViewportSize({ width: 320, height: 568 })
+  await open(page, home.owner)
+  await expect(waiting(page).getByRole('article').first()).toContainText('תמר')
+  const button = (await all(page).boundingBox())!, tabs = (await page.locator('.tabs').boundingBox())!
+  expect(button.y + button.height).toBeLessThanOrEqual(tabs.y)
 })
 
 test('approve all with the answer lost: says so, and pays once', async ({ page, request }) => {
@@ -228,7 +260,7 @@ test('this week: tasks, streak and wallet of each child', async ({ page, request
   await expect(row('נועה')).toContainText('יום אחד ברצף')
   await expect(row('נועה')).toContainText('40 🪙')
   await expect(row('איתי')).toContainText('מטלה אחת')
-  await expect(row('מיה')).toContainText('עוד אין מטלות')
+  await expect(row('מיה')).toContainText('עוד לא אושרו מטלות השבוע')
   await expect(row('מיה')).not.toContainText('ברצף')
   await expect(row('מיה')).toContainText('0 🪙')
 })
@@ -239,7 +271,7 @@ test('a new home is set up from the lists, with nothing typed', async ({ page, r
   const home = await makeHome(request, [])
   await open(page, home.owner)
   await expect(region(page, 'השבוע')).toHaveCount(0)
-  await setUp(page).getByRole('button', { name: 'לבחור מטלות' }).click()
+  await openList(page, setUp(page).getByRole('button', { name: 'לבחור מטלות' }))
   // Some are ticked, and it says so.
   await expect(dialog(page)).toContainText('סימנו כמה להתחלה')
   await expect(dialog(page).getByRole('checkbox')).toHaveCount(28)
@@ -257,7 +289,7 @@ test('a new home is set up from the lists, with nothing typed', async ({ page, r
   await expect(setUp(page)).toContainText('8 מטלות')
   expect(await count(home, 'chores')).toBe(8)
 
-  await setUp(page).getByRole('button', { name: 'לבחור פרסים' }).click()
+  await openList(page, setUp(page).getByRole('button', { name: 'לבחור פרסים' }))
   await dialog(page).getByRole('button', { name: /^להוסיף/ }).click()
   await expect(said(page)).toContainText('נוספו 7 פרסים')
   await setUp(page).getByRole('button', { name: 'להזמין את הילדים' }).click()
@@ -275,7 +307,7 @@ test('the lists say what is there already, and tick nothing by themselves then',
   await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 90 })
   await open(page, home.owner)
   await toPart(page, 'מטלות')
-  await region(page, 'מטלות').getByRole('button', { name: 'רשימה מוכנה' }).click()
+  await openList(page, region(page, 'מטלות').getByRole('button', { name: 'רשימה מוכנה' }))
   const there = dialog(page).getByRole('checkbox', { name: /קיפול כביסה/ })
   await expect(there).toBeDisabled()
   await expect(there).toHaveAccessibleName(/כבר יש/)
@@ -293,7 +325,7 @@ test('the lists say what is there already, and tick nothing by themselves then',
   expect(await count(home, 'chores')).toBe(3)
 
   await toPart(page, 'פרסים')
-  await region(page, 'פרסים').getByRole('button', { name: 'רשימה מוכנה' }).click()
+  await openList(page, region(page, 'פרסים').getByRole('button', { name: 'רשימה מוכנה' }))
   await expect(dialog(page).getByRole('checkbox', { name: /ערב פיצה/ })).toBeDisabled()
   await expect(dialog(page).getByRole('checkbox', { checked: true })).toHaveCount(0)
 })
@@ -301,13 +333,13 @@ test('the lists say what is there already, and tick nothing by themselves then',
 test('a list pressed twice, or again after a lost answer, adds each once', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
-  await setUp(page).getByRole('button', { name: 'לבחור מטלות' }).click()
+  await openList(page, setUp(page).getByRole('button', { name: 'לבחור מטלות' }))
   const add = dialog(page).getByRole('button', { name: /^להוסיף|רק רגע/ })
   await add.evaluate((e: HTMLElement) => { e.click(); e.click() })
   await expect(said(page)).toContainText('נוספו 9 מטלות')
   expect(await count(home, 'chores')).toBe(9)
 
-  await setUp(page).getByRole('button', { name: 'לבחור פרסים' }).click()
+  await openList(page, setUp(page).getByRole('button', { name: 'לבחור פרסים' }))
   await deaf(page)
   await dropAnswer(page, 'add_prizes')
   await add.click()
@@ -319,10 +351,32 @@ test('a list pressed twice, or again after a lost answer, adds each once', async
   expect(await count(home, 'prizes')).toBe(7)
 })
 
+test('a second tap on the button that opens a list ticks nothing in it', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await open(page, home.owner)
+  const box = (await setUp(page).getByRole('button', { name: 'לבחור מטלות' }).boundingBox())!
+  const at = [box.x + box.width / 2, box.y + box.height / 2] as const
+  await page.touchscreen.tap(...at)
+  await expect(dialog(page)).toBeVisible()
+  // Whatever is under the finger now, and a tick in particular.
+  await page.touchscreen.tap(...at)
+  const tick = dialog(page).getByRole('checkbox', { name: /פינוי מדיח/ })
+  const there = (await tick.boundingBox())!
+  await page.touchscreen.tap(there.x + 5, there.y + 5)
+  await expect(tick).toBeChecked()
+  await expect(dialog(page).getByRole('button', { name: 'להוסיף 9 מטלות' })).toBeVisible()
+  // The keyboard is not held up, and after a moment a tap is not either.
+  await tick.press('Space')
+  await expect(tick).not.toBeChecked()
+  await page.waitForTimeout(700)
+  await tick.tap()
+  await expect(tick).toBeChecked()
+})
+
 test('a list whose answer was lost shows what was added', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
-  await setUp(page).getByRole('button', { name: 'לבחור מטלות' }).click()
+  await openList(page, setUp(page).getByRole('button', { name: 'לבחור מטלות' }))
   await dropAnswer(page, 'add_chores')
   await dialog(page).getByRole('button', { name: /^להוסיף/ }).click()
   // The state says that they are there, so there is nothing more to do in the list.
@@ -334,7 +388,7 @@ test('a list whose answer was lost shows what was added', async ({ page, request
 test('a list in a locked area asks for the PIN, and keeps what was ticked', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
-  await setUp(page).getByRole('button', { name: 'לבחור מטלות' }).click()
+  await openList(page, setUp(page).getByRole('button', { name: 'לבחור מטלות' }))
   await dialog(page).getByRole('checkbox', { name: /ניכוש עשבים/ }).check()
   await home.sql(`update public.parent_sessions set expires_at = now() - interval '1 second'`)
   await dialog(page).getByRole('button', { name: /^להוסיף/ }).click()
@@ -343,6 +397,7 @@ test('a list in a locked area asks for the PIN, and keeps what was ticked', asyn
   await pinField(page).fill('1234')
   await page.getByRole('button', { name: 'לפתוח' }).click()
   await expect(dialog(page).getByRole('checkbox', { name: /ניכוש עשבים/ })).toBeChecked()
+  await page.waitForTimeout(700)
   await dialog(page).getByRole('button', { name: 'להוסיף 10 מטלות' }).click()
   await expect(said(page)).toContainText('נוספו 10 מטלות')
 })
@@ -358,6 +413,21 @@ test('another parent sets the home up too, but only the owner has the code', asy
   await expect(setUp(page)).toContainText('ההורה שפתח את הבית')
   await toPart(page, 'בית')
   await expect(page.getByTestId('join-code')).toHaveCount(0)
+})
+
+test('the count on the tab is whole, also with letters twice as large', async ({ page, request }) => {
+  const home = await makeHome(request)
+  for (let i = 0; i < 12; i++) await finished(home, home.kids[0], `מטלה ${i}`)
+  await page.setViewportSize({ width: 320, height: 640 })
+  await open(page, home.owner)
+  for (const size of ['100%', '200%']) {
+    await page.addStyleTag({ content: `html { font-size: ${size} !important }` })
+    const badge = page.locator('.tabs .badge')
+    await expect(badge).toContainText('12')
+    const { x, width } = (await badge.boundingBox())!
+    expect(x, size).toBeGreaterThanOrEqual(0)
+    expect(x + width, size).toBeLessThanOrEqual(320)
+  }
 })
 
 test('nothing sticks out in any part, at 320px, also with letters twice as large', async ({ page, request }) => {
@@ -398,7 +468,7 @@ test('nothing sticks out in any part, at 320px, also with letters twice as large
     }
     for (const name of ['מטלות', 'פרסים']) {
       await toPart(page, name)
-      await page.getByRole('button', { name: 'רשימה מוכנה' }).click()
+      await openList(page, page.getByRole('button', { name: 'רשימה מוכנה' }))
       await expect(dialog(page)).toBeVisible()
       await check(`list of ${name}`)
       await dialog(page).getByRole('button', { name: 'חזרה' }).click()

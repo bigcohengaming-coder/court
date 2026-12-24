@@ -1,6 +1,6 @@
 // Everything that waits for a parent, in one list, each answered in a tap.
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { messageFor } from '../errors'
 import { useListGuard } from '../guard'
 import { kindColor } from '../progress'
@@ -63,6 +63,8 @@ const LOCKED = 'PARENT_LOCKED'
 /** All that were on the screen when "approve all" was pressed, and how it ended. */
 type Batch = { ids: string[]; coins: number; gems: number; approved: number; code?: string; seen?: boolean }
 
+const Undo = () => <small>לביטול: ״אושרו בשבוע האחרון״</small>
+
 /** What really happened, which is not always what was asked for. */
 function BatchSaid({ batch: { ids, coins, gems, approved, code, seen }, tasks }: { batch: Batch; tasks: Task[] }) {
   const some = `${approved === 1 ? 'אושרה' : 'אושרו'} ${tasksOf(approved)} מתוך ${ids.length}.`
@@ -71,8 +73,8 @@ function BatchSaid({ batch: { ids, coins, gems, approved, code, seen }, tasks }:
     return <span>{seen && !left ? 'התשובה לא הגיעה, אבל המטלות האלה כבר לא מחכות לאישור.' : `${approved ? some : ''} ${code === LOCKED ? '' : messageFor(code)}`}</span>
   }
   if (!approved) return <span>המטלות האלה כבר לא חיכו לאישור. שום דבר לא אושר שוב.</span>
-  if (approved < ids.length) return <span>{some} השאר כבר לא חיכו לאישור.</span>
-  return <span>אושרו {tasksOf(approved)}: <Coins amount={coins} /> <Gems amount={gems} /></span>
+  if (approved < ids.length) return <span>{some} השאר כבר לא חיכו לאישור.<Undo /></span>
+  return <span>אושרו {tasksOf(approved)}: <Coins amount={coins} /> <Gems amount={gems} /><Undo /></span>
 }
 
 const total = (list: Task[], value: 'personalValue' | 'groupValue') => list.reduce((n, t) => n + t[value], 0)
@@ -91,12 +93,15 @@ export function Approvals({ state, act, locked, shown, steps }: {
     members.some(m => m.id === t.assigneeId && m.role === 'child' && m.status === 'active'))
   const proposals = state.purchases.filter(p => p.status === 'proposed')
 
+  const many = submitted.length > 1
+
   const [justApproved, setJustApproved] = useState<string | null>(null)
   const [batch, setBatch] = useState<Batch | null>(null)
   const [busy, setBusy] = useState(false)
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [cancelling, setCancelling] = useState<string | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [undoing, setUndoing] = useState<string | null>(null)
   const [closing, setClosing] = useState<string | null>(null)
   // Each is gone once it can no longer be done, which closes its dialog.
@@ -143,39 +148,46 @@ export function Approvals({ state, act, locked, shown, steps }: {
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
   const who = (id: string | null) => <Who members={members} id={id} />
   const forWhom = (p: Purchase) => p.kind === 'family' ? 'לכל המשפחה' : who(p.requestedBy)
+  // Its button is gone with the tasks, and with it the place of whoever goes by the keyboard or by ear.
+  useEffect(() => {
+    if (!batch || busy || many || locked || document.activeElement !== document.body) return
+    heading.current?.focus({ preventScroll: true })
+  }, [batch, busy, many, locked])
   // The one main button: the only thing that waits, or all of the finished tasks.
   const main = waitingCount(state) === 1 ? 'go' : 'plain'
-  const many = submitted.length > 1
 
   return (
-    <Section title="מחכה לכם" class={!waitingCount(state) && lacks(state) ? 'untitled' : ''}>
+    <Section title="מחכה לכם" headingRef={heading} class={!waitingCount(state) && lacks(state) ? 'untitled' : ''}>
       <div {...guard.props}>
       {joins.map(m => {
         const others = namesakes(members, m)
-        return <Item key={m.id} label={`בקשת הצטרפות: ${m.name}`} icon="👋" title={<><bdi>{m.name}</bdi> רוצה להצטרף</>}>
-          {others.length > 0 && <SameName />}
-          <p class="quiet">{others.length ? 'זה מישהו אחר? איך לצרף?' : 'איך לצרף?'}</p>
-          <div class="switch">
+        return <Item key={m.id} label={`בקשת הצטרפות: ${m.name}`} icon="👋" title={<><bdi>{m.name}</bdi> רוצה להצטרף</>}
+          who={!others.length && 'איך לצרף?'}>
+          {others.length > 0 && <>
+            <SameName />
+            <p class="quiet">זה מישהו אחר? איך לצרף?</p>
+          </>}
+          <div class="switch join">
             {MEMBER_KINDS.map(k => (
               <Button key={k.label} variant="plain" onClick={() => {
                 void guard.act('decide_member', { p_member_id: m.id, p_approve: true, p_role: k.role, p_gender: k.gender })
               }}>{k.label}</Button>
             ))}
+            <button type="button" class="link" onClick={() => {
+              void guard.act('decide_member', { p_member_id: m.id, p_approve: false, p_role: null })
+            }}>לדחות</button>
           </div>
-          <button type="button" class="link" onClick={() => {
-            void guard.act('decide_member', { p_member_id: m.id, p_approve: false, p_role: null })
-          }}>לדחות</button>
         </Item>
       })}
 
-      {many && (
+      {many && <>
         <div class="approve-all" role="group" aria-label="כל המטלות שהסתיימו">
           <p><strong>{tasksOf(submitted.length)} מחכות לאישור.</strong></p>
           <p class="values"><Coins amount={total(submitted, 'personalValue')} /> לילדים, <Gems amount={total(submitted, 'groupValue')} /> לקופה</p>
           <Button aria-disabled={busy} onClick={() => { void approveAll() }}>{busy ? 'רק רגע...' : `לאשר את כל ה-${submitted.length}`}</Button>
-          <p class="quiet">או אחת אחת:</p>
         </div>
-      )}
+        <p class="quiet one-by-one">או אחת אחת:</p>
+      </>}
       {submitted.map(t => (
         <Item key={t.id} label={t.name} icon={t.icon} category={t.category} title={<bdi>{t.name}</bdi>}
           who={<>{who(t.assigneeId)} <span class="values"><Coins amount={t.personalValue} /> <Gems amount={t.groupValue} /></span></>}
