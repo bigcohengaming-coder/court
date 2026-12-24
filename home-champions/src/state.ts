@@ -8,6 +8,9 @@ import { isActive, type Act, type ActResult, type State } from './types'
 export type Snapshot = {
   /** Null until the first state arrives, if none was cached. */
   state: State | null
+  /** How many states have come from the server since the app was opened. While it is 0, the state is
+   * the one that was cached. */
+  loaded: number
   /** The last refresh failed, so the state may be out of date. */
   stale: boolean
   /** Why it failed. */
@@ -37,7 +40,7 @@ export function createStore({ call, load, user, cache }: Deps) {
   let owner = user()
   const cached = cache.load()
   let snapshot: Snapshot = {
-    state: cached && cached.user === owner ? cached.state : null, stale: false, error: null, toast: null
+    state: cached && cached.user === owner ? cached.state : null, loaded: 0, stale: false, error: null, toast: null
   }
   const listeners = new Set<() => void>()
   const running = new Set<string>()
@@ -54,7 +57,7 @@ export function createStore({ call, load, user, cache }: Deps) {
     let change: Partial<Snapshot>, fresh: State | undefined
     try {
       fresh = stamped(await load())
-      change = { state: fresh, stale: false, error: null }
+      change = { state: fresh, loaded: snapshot.loaded + 1, stale: false, error: null }
     } catch (e) {
       change = { stale: true, error: codeOf(e) }
     }

@@ -1,26 +1,29 @@
 import '@fontsource-variable/fredoka'
 import '@fontsource-variable/rubik'
 import './styles.css'
-import { render } from 'preact'
+import { render, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { configured } from './api'
+import { Celebration } from './celebrate'
 import { messageFor } from './errors'
 import { useKeepPush } from './push'
 import { Board } from './screens/Board'
 import { Champions } from './screens/Champions'
 import { waitingCount } from './parents/Approvals'
 import { Parents } from './screens/Parents'
+import type { Go } from './screens/Hero'
 import { Prizes } from './screens/Prizes'
 import { Existing } from './screens/Enter'
 import { newHome, NewHome } from './screens/NewHome'
 import { Welcome } from './screens/Welcome'
 import { useAppState } from './state'
-import { isActive, type ActiveState, type OutsideState } from './types'
+import { isActive, type Act, type ActiveState, type OutsideState } from './types'
 import { Button, CurrentToast, EmptyState, Toast } from './ui'
 import { keepUpToDate } from './update'
 
 // The ids are what notification links put in ?tab= (supabase/functions/send-push/payload.ts).
-const TABS = [
+type Screen = (props: { state: ActiveState; act: Act; go: Go }) => ComponentChildren
+const TABS: { id: string; label: string; icon: string; Screen: Screen }[] = [
   { id: 'board', label: 'לוח', icon: '📋', Screen: Board },
   { id: 'prizes', label: 'היכל הפרסים', icon: '🎁', Screen: Prizes },
   { id: 'champions', label: 'אלופים', icon: '🏆', Screen: Champions },
@@ -47,11 +50,12 @@ function useTab() {
   const go = (id: string) => {
     history.replaceState(null, '', `?tab=${id}`)
     setTab(id)
+    scrollTo(0, 0)
   }
   return [tab, go] as const
 }
 
-function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAppState>['act'] }) {
+function Tabs({ state, loaded, act }: { state: ActiveState; loaded: number; act: Act }) {
   const [tab, go] = useTab()
   const tabs = TABS.filter(t => t.id !== 'parents' || state.me.role === 'parent')
   const current = tabs.find(t => t.id === tab) ?? tabs[0]
@@ -59,12 +63,12 @@ function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAp
   const waiting = state.me.role === 'parent' ? waitingCount(state) : 0
   return (
     <>
-      <main><current.Screen state={state} act={act} /></main>
+      <main><current.Screen state={state} act={act} go={go} /></main>
       <nav class="tabs" aria-label="ניווט ראשי">
         {tabs.map(t => (
           <a key={t.id} href={`?tab=${t.id}`} aria-current={t === current ? 'page' : undefined}
             onClick={e => { e.preventDefault(); go(t.id) }}>
-            <span aria-hidden="true">{t.icon}</span>
+            <span class="tab-icon" aria-hidden="true">{t.icon}</span>
             {t.label}
             {t.id === 'parents' && waiting > 0 && (
               <span class="badge"><bdi>{waiting}</bdi><span class="sr-only"> מחכים לכם</span></span>
@@ -72,12 +76,13 @@ function Tabs({ state, act }: { state: ActiveState; act: ReturnType<typeof useAp
           </a>
         ))}
       </nav>
+      <Celebration key={state.me.id} state={state} loaded={loaded} />
     </>
   )
 }
 
 function Home() {
-  const { state, stale, error, toast, refresh, act, dismissToast } = useAppState()
+  const { state, loaded, stale, error, toast, refresh, act, dismissToast } = useAppState()
   // Signing in forgets the state for a moment. The welcome screen stays up meanwhile,
   // so that a form keeps what was typed in it.
   const outside = useRef<OutsideState | null>(null)
@@ -90,7 +95,7 @@ function Home() {
   const [existing, setExisting] = useState<string | null>(null)
   return (
     <CurrentToast.Provider value={toast}>
-      <header class="top">
+      <header class={`top${home ? ' top-home' : ''}`}>
         <h1>{state && isActive(state) ? <bdi>{state.household.name}</bdi> : 'אלופי הבית'}</h1>
       </header>
       {state && stale && (
@@ -102,7 +107,7 @@ function Home() {
         : isActive(shown)
           ? shown.me.isOwner && newHome.pending()
             ? <main><NewHome code={shown.household.joinCode!} onDone={() => { newHome.done(); setCodeSeen(true) }} /></main>
-            : <Tabs state={shown} act={act} />
+            : <Tabs state={shown} loaded={loaded} act={act} />
           : <main><Welcome state={shown} stale={stale} refresh={refresh} onExisting={setExisting} /></main>
         : <main>
             {error

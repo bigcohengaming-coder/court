@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { AVATARS, BADGES, badgesOf, levelOf, memberColor } from '../src/progress'
-import type { Member, Stats } from '../src/types'
+import { AVATARS, BADGES, badgesOf, goalOf, kindColor, levelOf, memberColor, potOf } from '../src/progress'
+import type { ActiveState, Member, Prize, Purchase, Stats } from '../src/types'
 
 const none: Stats = { done: 0, doneWeek: 0, streak: 0, bestStreak: 0, categories: 0, titles: 0 }
 
@@ -84,12 +84,65 @@ test('someone who is not in the home, or a home of more than the colours, still 
   expect(memberColor([], 'gone')).toBe(memberColor(many.slice(0, 2), 'gone'))
 })
 
+const light = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 test('a white letter can be read on every colour', () => {
-  const light = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
-      .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
   const members = ids.map(id => member(id))
   for (const id of ids) expect(1.05 / (light(memberColor(members, id)) + 0.05)).toBeGreaterThanOrEqual(4.5)
+})
+
+test('a kind of chore has one colour, the usual kinds each their own, and its name can be read on its tint', () => {
+  const usual = ['כביסה', 'מטבח', 'ניקיון', 'סדר', 'חיות', 'גינה', 'קניות']
+  expect(new Set(usual.map(k => kindColor(k).ink)).size).toBe(usual.length)
+  expect(kindColor(' כביסה ')).toEqual(kindColor('כביסה'))
+  for (const kind of [...usual, ...Array.from({ length: 40 }, (_, i) => `סוג ${i}`), '']) {
+    const { ink, tint } = kindColor(kind)
+    expect((light(tint) + 0.05) / (light(ink) + 0.05), kind).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+const prize = (id: string, price: number, kind: Prize['kind'] = 'personal'): Prize => ({ id, name: id, icon: '🎁', kind, price })
+const bought = (id: string, prizeId: string, over: Partial<Purchase> = {}): Purchase => ({
+  id, prizeId, name: prizeId, icon: '🎁', kind: 'personal', price: 1, requestedBy: 'noa', status: 'to_give', createdAt: '', votes: [], ...over })
+const home = (over: object) => ({ me: { id: 'noa', role: 'child' }, prizes: [prize('ice', 30), prize('pizza', 100, 'family')],
+  purchases: [], balances: { personal: { noa: 20 }, group: 40 }, goalPrizeId: 'ice', ...over }) as unknown as ActiveState
+
+test('the goal says how far it is', () => {
+  expect(goalOf(home({}))).toMatchObject({ is: 'short', missing: 10, prize: { id: 'ice' } })
+  expect(goalOf(home({ balances: { personal: { noa: 30 }, group: 0 } }))).toMatchObject({ is: 'enough' })
+  expect(goalOf(home({ balances: { personal: { noa: -5 }, group: 0 } }))).toMatchObject({ is: 'short', missing: 35 })
+})
+
+test('no goal, or one whose prize is gone, asks for one, when there is something to choose', () => {
+  expect(goalOf(home({ goalPrizeId: null }))).toEqual({ is: 'none' })
+  expect(goalOf(home({ goalPrizeId: 'removed' }))).toEqual({ is: 'none' })
+  expect(goalOf(home({ goalPrizeId: null, prizes: [prize('pizza', 100, 'family')] }))).toBeNull()
+  // Cached before there were goals.
+  expect(goalOf(home({ goalPrizeId: undefined }))).toBeNull()
+})
+
+test('a goal that was bought says so, but not for a purchase from before it was chosen, or of someone else', () => {
+  expect(goalOf(home({ purchases: [bought('p1', 'ice')] }))).toMatchObject({ is: 'bought', prize: { id: 'ice' } })
+  expect(goalOf(home({ purchases: [bought('p1', 'ice', { status: 'given' })] }))).toMatchObject({ is: 'bought' })
+  expect(goalOf(home({ purchases: [bought('p1', 'ice')] }), ['p1'])).toMatchObject({ is: 'short' })
+  expect(goalOf(home({ purchases: [bought('p1', 'ice'), bought('p2', 'ice')] }), ['p1'])).toMatchObject({ is: 'bought' })
+  expect(goalOf(home({ purchases: [bought('p1', 'ice', { requestedBy: 'itay' })] }))).toMatchObject({ is: 'short' })
+})
+
+test('the pot leads to the nearest family prize, and says what can already be proposed', () => {
+  const prizes = [prize('ice', 45), prize('cinema', 90, 'family'), prize('pizza', 60, 'family'), prize('film', 40, 'family'), prize('game', 10, 'family')]
+  const pot = (over: object = {}) => {
+    const { next, ready } = potOf(home({ prizes, ...over }))
+    return [next?.id, ready?.id]
+  }
+  expect(pot()).toEqual(['pizza', 'film'])
+  expect(pot({ balances: { personal: {}, group: 5 } })).toEqual(['game', undefined])
+  expect(pot({ balances: { personal: {}, group: 90 } })).toEqual([undefined, 'cinema'])
+  // One that is being voted on cannot be proposed again.
+  expect(pot({ purchases: [bought('v', 'film', { kind: 'family', status: 'proposed' })] })).toEqual(['pizza', 'game'])
+  expect(pot({ prizes: [] })).toEqual([undefined, undefined])
 })

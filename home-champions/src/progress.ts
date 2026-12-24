@@ -1,5 +1,6 @@
-// What the board makes of coins and statistics: levels, badges, and how each member looks.
-import type { Member, Stats } from './types'
+// What the board makes of coins and statistics: levels, badges, goals, and how members and kinds of
+// chores look.
+import type { ActiveState, Member, Prize, Stats } from './types'
 
 /** Where level n starts: 0, 50, 150, 300, 500... */
 const start = (level: number) => 25 * level * (level - 1)
@@ -40,6 +41,50 @@ export const badgesOf = (stats: Stats | undefined): Badge[] => BADGES.map(({ id,
   return { id, icon, name, won: have === need, have, need }
 })
 
+export type Goal = { is: 'none' } | { is: 'short' | 'enough' | 'bought'; prize: Prize; missing: number }
+
+/**
+ * What the child saves for. Null when there is nothing to say: no prize to choose, or a state cached
+ * before there were goals. A prize that was bought stays the goal, until another is chosen.
+ * `before`: ids of purchases from before it became the goal, which do not count.
+ */
+export function goalOf({ me, prizes, purchases, balances, goalPrizeId }: ActiveState, before: string[] = []): Goal | null {
+  if (goalPrizeId === undefined) return null
+  const personal = prizes.filter(z => z.kind === 'personal')
+  const prize = personal.find(z => z.id === goalPrizeId)
+  if (!prize) return personal.length ? { is: 'none' } : null
+  const missing = Math.max(0, prize.price - (balances.personal[me.id] ?? 0))
+  const bought = purchases.some(p => p.prizeId === prize.id && p.requestedBy === me.id && !before.includes(p.id))
+  return { is: bought ? 'bought' : missing ? 'short' : 'enough', prize, missing }
+}
+
+/** `next`: the nearest family prize that the pot cannot pay for yet. `ready`: the dearest of those
+ * that it can, and that nobody has proposed. */
+export function potOf({ prizes, purchases, balances: { group } }: ActiveState): { next?: Prize; ready?: Prize } {
+  const family = prizes.filter(z => z.kind === 'family').sort((a, b) => a.price - b.price)
+  const canPropose = family.filter(z => z.price <= group && !purchases.some(p => p.prizeId === z.id && p.status === 'proposed'))
+  return {
+    next: family.find(z => z.price > group),
+    ready: canPropose[canPropose.length - 1]
+  }
+}
+
+/** The first of each is for text and edges, and the second to lie behind it. */
+const KIND_COLORS = [
+  ['#1F5FD6', '#E3ECFC'], ['#A84300', '#FDE9D9'], ['#00706B', '#D8F1EE'], ['#A82A78', '#FBE4F1'],
+  ['#7A5A00', '#FAEDC4'], ['#2E6F1E', '#E3F3DB'], ['#B3322A', '#FCE5E2']
+]
+/** A word from the names that parents usually give, for each colour. */
+const KINDS = [/כביס/, /מטבח|כלים|בישול|אוכל/, /ניקי|ניקו/, /סדר|סידור(?!ים)|חדר/, /חיות|כלב|חתול/, /גינה|צמח|עציצ/, /קני|סידורים|חוץ/]
+
+/** A kind of chore has the same colour on every phone, whatever other kinds there are. */
+export function kindColor(category: string): { ink: string; tint: string } {
+  const name = category.trim()
+  const known = KINDS.findIndex(k => k.test(name))
+  const [ink, tint] = KIND_COLORS[known < 0 ? hash(name) % KIND_COLORS.length : known]
+  return { ink, tint }
+}
+
 /** Those that the database takes, in migration 012. */
 export const AVATARS = [
   '🦊', '🐼', '🦁', '🐯', '🐨', '🐸', '🐵', '🐧', '🦉', '🦅', '🐺', '🦄',
@@ -49,7 +94,8 @@ export const AVATARS = [
 /** Behind white letters. */
 const COLORS = ['#B3322A', '#A84300', '#7A5A00', '#2E6F1E', '#00706B', '#1F5FD6', '#6B3FC4', '#A82A78']
 
-const colorAt = (id: string) => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % COLORS.length
+const hash = (text: string) => [...text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7)
+const colorAt = (id: string) => hash(id) % COLORS.length
 
 /**
  * The member's own colour, the same on every phone. It follows from the id, and whoever joined later

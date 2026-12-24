@@ -2,10 +2,13 @@ import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
 import { usePush } from '../push'
+import { kindColor } from '../progress'
 import { Account } from './Account'
+import { Who } from './Avatar'
+import { Hero, heroShape, type Go } from './Hero'
 import { PushCard, pushCard, PushSetting } from './Notifications'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
-import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Name, Section } from '../ui'
+import { Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
 
 /** A child's own tasks, the ones to act on first. */
 const MINE_ORDER: TaskStatus[] = ['claimed', 'buyout_requested', 'submitted', 'with_parent']
@@ -17,14 +20,20 @@ const DOING: Partial<Record<TaskStatus, string>> = {
   with_parent: 'הורה עושה'
 }
 
-function TaskCard({ task, children }: { task: Task; children?: ComponentChildren }) {
+/** `beside`: what to press, on the same line where there is room. */
+function TaskCard({ task, beside, children }: { task: Task; beside?: ComponentChildren; children?: ComponentChildren }) {
+  const { ink, tint } = kindColor(task.category)
   return (
-    <article class="card" aria-label={task.name}>
-      <div class="title-row">
-        <span class="icon" aria-hidden="true">{task.icon}</span>
-        <h3><bdi>{task.name}</bdi></h3>
+    <article class="card task" aria-label={task.name} style={{ '--kind': ink, '--tint': tint }}>
+      <div class="task-row">
+        <span class="task-icon" aria-hidden="true">{task.icon}</span>
+        <div class={task.name.length > 16 ? 'task-text long' : 'task-text'}>
+          <h3><bdi>{task.name}</bdi></h3>
+          <p class="kind"><bdi>{task.category}</bdi></p>
+          <p class="values"><Coins amount={task.personalValue} /> <Gems amount={task.groupValue} /></p>
+        </div>
+        {beside}
       </div>
-      <p class="values"><Coins amount={task.personalValue} /> <Gems amount={task.groupValue} /></p>
       {children}
     </article>
   )
@@ -33,33 +42,34 @@ function TaskCard({ task, children }: { task: Task; children?: ComponentChildren
 function MyTask({ task, balance, act, onBuyout }: { task: Task; balance: number; act: Act; onBuyout: () => void }) {
   const on = (name: string) => () => { void act(name, { p_task_id: task.id }) }
   const short = task.buyoutPrice - balance
+  // What is out of the child's hands takes one line.
+  const status = task.status === 'submitted' ? <><span aria-hidden="true">⏳</span> מחכה לאישור הורה</>
+    : task.status === 'with_parent' ? <><span aria-hidden="true">✅</span> הורה עושה את זה</> : null
   return (
-    <TaskCard task={task}>
+    <TaskCard task={task} beside={status && <p class="task-status">{status}</p>}>
       {task.status === 'claimed' && <>
-        {task.assignedByParent && <p class="quiet">ההורים ביקשו ממך</p>}
+        {task.assignedByParent && <p class="asked">ההורים ביקשו ממך</p>}
         {task.note !== null && (
           <p class="note"><strong>כמעט! עוד משהו קטן:</strong> <bdi>{task.note}</bdi></p>
         )}
-        <div class="actions stack">
-          <Button onClick={on('submit_task')}>בוצע!</Button>
+        <div class="actions wide"><Button onClick={on('submit_task')}><span aria-hidden="true">✓</span> בוצע!</Button></div>
+        <div class="actions minor">
           <Button variant="plain" disabled={short > 0} onClick={onBuyout}>
             שההורה יעשה: <span class="nowrap"><bdi>{task.buyoutPrice}</bdi> <CoinIcon kind="coin" /></span>
           </Button>
+          {!task.assignedByParent && <button type="button" class="link" onClick={on('release_task')}>להחזיר ללוח</button>}
         </div>
-        {short > 0 && <Missing amount={short} kind="coin" />}
-        {!task.assignedByParent && <button type="button" class="link" onClick={on('release_task')}>להחזיר ללוח</button>}
+        {short > 0 && <p><Missing amount={short} kind="coin" /></p>}
       </>}
-      {task.status === 'submitted' && <p class="status"><span aria-hidden="true">⏳</span> מחכה לאישור הורה</p>}
       {task.status === 'buyout_requested' && <>
         <p class="status"><span aria-hidden="true">🤝</span> ביקשת שהורה יעשה</p>
         <div class="actions"><Button variant="plain" onClick={on('cancel_buyout')}>לבטל את הבקשה</Button></div>
       </>}
-      {task.status === 'with_parent' && <p class="status"><span aria-hidden="true">✅</span> הורה עושה את זה</p>}
     </TaskCard>
   )
 }
 
-export function Board({ state, act }: { state: ActiveState; act: Act }) {
+export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go }) {
   const { me, members, tasks, balances } = state
   const child = me.role === 'child'
   const balance = balances.personal[me.id] ?? 0
@@ -73,9 +83,9 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
   const push = usePush()
   const vapidKey = state.vapidPublicKey ?? null
 
-  // A card that changes, leaves or arrives moves the buttons below it.
+  // A card that changes, leaves or arrives, the hero's too, moves the buttons below it.
   const guard = useListGuard(JSON.stringify([
-    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push)
+    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push), heroShape(state)
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
@@ -84,8 +94,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
 
   return (
     <>
-      <h2 class="greeting">שלום, <bdi>{me.name}</bdi></h2>
-      <Balances state={state} />
+      <Hero state={state} act={act} go={go} />
 
       <PushCard push={push} vapidKey={vapidKey} />
 
@@ -94,21 +103,19 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
         <Section title="המטלות שלי">
           {mine.map(t => <MyTask key={t.id} task={t} balance={balance} act={guard.act} onBuyout={() => setBuying(t.id)} />)}
           {!mine.length && (
-            <p class="quiet">{open.length ? 'אין אצלך מטלות כרגע. אפשר לבחור אחת מהפנויות.' : 'אין אצלך מטלות כרגע.'}</p>
+            <p class={open.length ? 'blank' : 'quiet'}>{open.length ? 'אין אצלך מטלות כרגע. אפשר לבחור אחת מהפנויות.' : 'אין אצלך מטלות כרגע.'}</p>
           )}
         </Section>
       )}
 
       <Section title="פנויות בלוח">
         {open.map(t => (
-          <TaskCard key={t.id} task={t}>
-            {child && (
-              <div class="actions"><Button onClick={() => { void guard.act('claim_task', { p_task_id: t.id }) }}>אני על זה!</Button></div>
-            )}
-          </TaskCard>
+          <TaskCard key={t.id} task={t} beside={child &&
+            <Button onClick={() => { void guard.act('claim_task', { p_task_id: t.id }) }}>אני על זה!</Button>} />
         ))}
         {!open.length && (
-          <p class="quiet">
+          <p class="blank">
+            <span class="blank-icon" aria-hidden="true">{child ? '✨' : '📋'}</span>
             {child ? 'הלוח נקי! אין מטלות פנויות כרגע.' : 'אין מטלות פנויות. מוסיפים מטלות בלשונית ״הורים״.'}
           </p>
         )}
@@ -121,7 +128,7 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
             {others.map(t => (
               <li key={t.id}>
                 <span aria-hidden="true">{t.icon}</span>
-                <span><bdi>{t.name}</bdi><small><Name members={members} id={t.assigneeId} /> · {DOING[t.status]}</small></span>
+                <span><bdi>{t.name}</bdi><small><Who members={members} id={t.assigneeId} /> · {DOING[t.status]}</small></span>
               </li>
             ))}
           </ul>
@@ -139,8 +146,8 @@ export function Board({ state, act }: { state: ActiveState; act: Act }) {
                   <bdi>{t.name}</bdi>
                   {/* A task a parent did was never submitted. */}
                   <small>
-                    {t.submittedAt ? <Name members={members} id={t.assigneeId} />
-                      : <>הורה עשה, לבקשת <Name members={members} id={t.assigneeId} /></>}
+                    {t.submittedAt ? <Who members={members} id={t.assigneeId} />
+                      : <>הורה עשה, לבקשת <Who members={members} id={t.assigneeId} /></>}
                   </small>
                 </span>
               </li>

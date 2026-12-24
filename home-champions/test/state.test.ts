@@ -112,6 +112,19 @@ describe('refresh', () => {
     expect(saved).toEqual([rejected])
   })
 
+  it('counts what came from the server, not what was cached', async () => {
+    const { store, loads } = setup(pending)
+    expect(store.get()).toMatchObject({ state: pending, loaded: 0 })
+    const failed = store.refresh()
+    loads[0].reject(new AppError('OFFLINE'))
+    await failed
+    expect(store.get().loaded).toBe(0)
+    const worked = store.refresh()
+    loads[1].resolve(pending)
+    await worked
+    expect(store.get().loaded).toBe(1)
+  })
+
   it('ignores an older failure after a newer success', async () => {
     const { store, loads } = setup()
     const old = store.refresh(), recent = store.refresh()

@@ -116,16 +116,16 @@ export const Name = ({ members, id }: { members: Member[]; id: string | null }) 
 export function Missing({ amount, kind }: { amount: number; kind: CoinKind }) {
   const { emoji, one } = KINDS[kind]
   return (
-    <p class="missing">
+    <span class="short">
       {amount === 1
         // The word names the coin here, so the picture is only for the eye.
         ? <>חסר עוד {one} אחד <span aria-hidden="true">{emoji}</span></>
-        : <>חסרים עוד <bdi>{amount}</bdi> <CoinIcon kind={kind} /></>}
-    </p>
+        : <>חסרים עוד <span class="nowrap"><bdi>{amount}</bdi> <CoinIcon kind={kind} /></span></>}
+    </span>
   )
 }
 
-/** A child's own coins and the family pot. A parent sees the pot and every child's coins. */
+/** A child's own coins and the family pot, on the prizes. A parent sees the pot and every child's coins. */
 export function Balances({ state: { me, members, balances } }: { state: ActiveState }) {
   const children = members.filter(m => m.role === 'child' && m.status === 'active')
   return (

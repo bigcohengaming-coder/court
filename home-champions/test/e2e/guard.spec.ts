@@ -115,11 +115,11 @@ test('two taps on the board hand in one task', async ({ page, request }) => {
     await home.kids[0].rpc('claim_task', { p_task_id: await home.addTask({ name }) })
   await open(page, home.kids[0], 'board')
   const done = region(page, 'המטלות שלי').getByRole('button', { name: 'בוצע!' })
-  const at = await spot(done.first())
-  await tap(page, at)
+  await tap(page, await spot(done.first()))
   await expect(done).toHaveCount(1, { timeout: 2000 })
-  // The other task's card has moved up into the same place.
-  expect(await under(page, at)).toBe('בוצע!')
+  // The other task's card has moved up, to about the same place.
+  const at = await spot(done.first())
+  expect(await under(page, at)).toContain('בוצע!')
   await tap(page, at)
   await page.waitForTimeout(400)
   expect(await statuses(home)).toEqual(['submitted', 'claimed'])

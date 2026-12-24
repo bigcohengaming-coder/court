@@ -3,7 +3,8 @@ import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
 import type { Act, ActiveState, Purchase, Task } from '../types'
-import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Name, Section } from '../ui'
+import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Section } from '../ui'
+import { Who } from '../screens/Avatar'
 import { MEMBER_KINDS, namesakes } from './Members'
 
 /** Join requests reach the owner only, so for another parent that list is empty. */
@@ -92,7 +93,7 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   }
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
-  const who = (id: string | null) => <Name members={members} id={id} />
+  const who = (id: string | null) => <Who members={members} id={id} />
   const forWhom = (p: Purchase) => p.kind === 'family' ? 'פרס משפחתי' : <>פרס של {who(p.requestedBy)}</>
 
   return (
