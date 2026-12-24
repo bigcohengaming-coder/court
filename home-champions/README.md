@@ -179,7 +179,7 @@ Supabase עלולה להשהות פרויקט חינמי שכמעט לא היה 
 
 כל זה כבר נעשה בפרויקט הזה. הסעיפים נחוצים למי שמקים פרויקט אחר, או מעדכן את השרת.
 
-1. **מיגרציות:** להריץ את הקבצים שב-`supabase/migrations/` לפי הסדר, מ-`001_members.sql` עד `011_google.sql`, כל אחד פעם אחת.
+1. **מיגרציות:** להריץ את הקבצים שב-`supabase/migrations/` לפי הסדר, מ-`001_members.sql` עד `012_version_2.sql`, כל אחד פעם אחת.
 2. **הפונקציות:** לפרוס את שתיהן בלי אימות JWT של הפלטפורמה (`verify_jwt = false`, מוגדר ב-`supabase/config.toml`). אין סודות להגדיר.
    - `send-push` (שלושת הקבצים שב-`supabase/functions/send-push`) שולחת את ההתראות. הסוד המשותף נוצר בבסיס הנתונים, ומפתחות ה-VAPID נוצרים בהרצה הראשונה ונשמרים שם. `supabase functions deploy send-push --project-ref <ref>`
    - `account` (שני הקבצים שב-`supabase/functions/account`) מכניסה עם שם משתמש ומחליפה סיסמאות. בלעדיה נכנסים רק עם Google. `supabase functions deploy account --project-ref <ref>`

@@ -1,4 +1,4 @@
-// The shape of get_state(), in migration 011, and app.state_extra in 009.
+// The shape of get_state(), and app.state_extra, in migration 012.
 
 export type Role = 'child' | 'parent'
 export type Gender = 'male' | 'female'
@@ -27,6 +27,9 @@ export type Member = {
   id: string; name: string; role: Role | null; status: MemberStatus; isOwner: boolean
   /** A child's; null for a parent. */
   gender: Gender | null
+  /** One of AVATARS (src/progress.ts), null until one is picked. Missing in a state cached before
+   * there were avatars. */
+  avatar?: string | null
   /** Sent to parents only. */
   username?: string | null
 }
@@ -60,6 +63,20 @@ export type Titles = {
   items: { category: string | null; memberId: string; gender: Gender | null }[]
 }
 
+/** Of a child, from approved tasks that they did themselves. */
+export type Stats = {
+  done: number
+  /** Tasks counted for this week, as in the week's ranking. */
+  doneWeek: number
+  /** Days in a row, as things stand today. */
+  streak: number
+  bestStreak: number
+  /** How many kinds of chores. */
+  categories: number
+  /** Weekly titles ever won, of any kind. */
+  titles: number
+}
+
 export type Chore = {
   id: string; name: string; icon: string; category: string
   personalValue: number; groupValue: number; buyoutPrice: number
@@ -85,6 +102,11 @@ export type ActiveState = Own & {
   /** What phones subscribe to notifications with; null until the sender's first run. Missing in a
    * state cached before there were notifications. */
   vapidPublicKey?: string | null
+  /** Of the active children, by member id. Missing in a state cached before there were statistics. */
+  stats?: Record<string, Stats>
+  /** Sent to children only: the personal prize they save for, while there is such a prize. Missing
+   * also in a state cached before there were goals. */
+  goalPrizeId?: string | null
   /** Sent to parents only. */
   chores?: Chore[]
 }

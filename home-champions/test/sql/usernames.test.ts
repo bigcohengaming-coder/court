@@ -123,7 +123,7 @@ test('a removed member who joins again is the same member, with coins and histor
     { member_id: owner.memberId, kind: 'approval', body: 'נועה מחכה לאישור כדי להצטרף לבית' }])
   // Their coins are in the backup meanwhile, and so are they.
   expect((await owner.rpc('export_household')).members).toContainEqual(
-    { id: noa.memberId, name: 'נועה', role: 'child', gender: 'female', status: 'pending' })
+    { id: noa.memberId, name: 'נועה', role: 'child', gender: 'female', avatar: null, goal_prize_id: null, status: 'pending' })
 
   await owner.rpc('decide_member', { p_member_id: noa.memberId, p_approve: true, p_role: 'child', p_gender: 'female' })
   const s = await state(noa)

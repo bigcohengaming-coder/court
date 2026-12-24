@@ -7,7 +7,6 @@ export type Json = any
 export type User = { id: string; rpc(name: string, args?: Record<string, unknown>): Promise<Json> }
 export type Db = Awaited<ReturnType<typeof freshDb>>
 
-const encode = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? JSON.stringify(v) : v)
 
 export async function freshDb(url = process.env.HC_PG_URL!) {
   const name = 't_' + randomUUID().replaceAll('-', '')
@@ -43,8 +42,20 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
   })
   const service = (fn: string, args: Record<string, unknown> = {}) => call('service_role', {}, fn, args)
 
+  /** As the REST API reads a call's body: by the types that the function's parameters have. */
+  const jsonParams = new Map<string, Promise<Set<string>>>()
+  const jsonParamsOf = (fn: string) => {
+    if (!jsonParams.has(fn)) jsonParams.set(fn, pool.query(`select a.name from pg_proc p,
+        unnest(p.proargnames, p.proargtypes::oid[]) a (name, type)
+      where p.pronamespace = 'public'::regnamespace and p.proname = $1 and a.type = 'jsonb'::regtype`, [fn])
+      .then(r => new Set(r.rows.map(x => x.name))))
+    return jsonParams.get(fn)!
+  }
+
   async function call(role: string, claims: object, fn: string, args: Record<string, unknown>) {
     if (!/^[a-z_]+$/.test(fn) || !Object.keys(args).every(k => /^[a-z_]+$/.test(k))) throw new Error('bad name')
+    const json = await jsonParamsOf(fn)
+    const encode = (k: string) => (json.has(k) && args[k] != null ? JSON.stringify(args[k]) : args[k])
     const c = await pool.connect()
     try {
       await c.query('begin')
@@ -53,7 +64,7 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
       const keys = Object.keys(args)
       const r = await c.query(
         `select public.${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(', ')}) as r`,
-        keys.map(k => encode(args[k])))
+        keys.map(encode))
       await c.query('commit')
       return r.rows[0]?.r
     } catch (e) {

@@ -41,7 +41,7 @@ test('the backup holds the home and its history, and no secrets', async () => {
   for (const table of ['chores', 'tasks', 'prizes', 'purchases', 'votes', 'titles'])
     expect(b[table], table).toHaveLength(1)
   expect(b.ledger).toHaveLength(2)
-  expect(b.members[1]).toEqual({ id: noa.memberId, name: 'נועה', role: 'child', gender: 'female', status: 'active' })
+  expect(b.members[1]).toEqual({ id: noa.memberId, name: 'נועה', role: 'child', gender: 'female', avatar: null, goal_prize_id: null, status: 'active' })
   expect(b.chores).toMatchObject([{ name: 'קיפול כביסה' }])
   expect(b.tasks).toMatchObject([{ name: 'קיפול כביסה', status: 'done' }])
   expect(b.ledger.map((l: any) => l.amount).sort((x: number, y: number) => x - y)).toEqual([10, 500])
