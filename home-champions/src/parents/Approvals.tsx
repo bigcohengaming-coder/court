@@ -1,11 +1,15 @@
 // Everything that waits for a parent, in one list, each answered in a tap.
 import type { ComponentChildren } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useState } from 'preact/hooks'
+import { messageFor } from '../errors'
 import { useListGuard } from '../guard'
+import { kindColor } from '../progress'
 import type { Act, ActiveState, Purchase, Task } from '../types'
 import { Button, CoinIcon, Coins, ConfirmDialog, Dialog, Gems, Section } from '../ui'
 import { Who } from '../screens/Avatar'
+import { Said, tasksOf } from './Entry'
 import { MEMBER_KINDS, namesakes } from './Members'
+import { lacks } from './Starter'
 
 /** Join requests reach the owner only, so for another parent that list is empty. */
 export function waitingFor({ members, tasks, purchases }: ActiveState) {
@@ -22,14 +26,20 @@ export function waitingFor({ members, tasks, purchases }: ActiveState) {
 export const waitingCount = (state: ActiveState) =>
   Object.values(waitingFor(state)).reduce((n, list) => n + list.length, 0)
 
-function Item({ label, icon, title, children }: {
-  label: string; icon: string; title: ComponentChildren; children: ComponentChildren
+/** `who`: whose it is, and what they ask. `beside`: what to answer. */
+function Item({ label, icon, category, title, who, beside, children }: {
+  label: string; icon: string; category?: string; title: ComponentChildren
+  who?: ComponentChildren; beside?: ComponentChildren; children?: ComponentChildren
 }) {
   return (
-    <article class="card" aria-label={label}>
-      <div class="title-row">
-        <span class="icon" aria-hidden="true">{icon}</span>
-        <h3>{title}</h3>
+    <article class="card task" aria-label={label} style={{ '--tint': category === undefined ? '#E3ECFC' : kindColor(category).tint }}>
+      <div class="task-row">
+        <span class="task-icon" aria-hidden="true">{icon}</span>
+        <div class={`task-text${label.length > 16 ? ' long' : ''}`}>
+          <h3>{title}</h3>
+          {who && <p class="asks">{who}</p>}
+        </div>
+        {beside && <div class="answers">{beside}</div>}
       </div>
       {children}
     </article>
@@ -46,9 +56,34 @@ function SameName() {
   )
 }
 
-const UNDO_FOR = 8000
+/** What the server takes in one call. */
+const AT_ONCE = 50
+const LOCKED = 'PARENT_LOCKED'
 
-export function Approvals({ state, act, locked }: { state: ActiveState; act: Act; locked: boolean }) {
+/** All that were on the screen when "approve all" was pressed, and how it ended. */
+type Batch = { ids: string[]; coins: number; gems: number; approved: number; code?: string; seen?: boolean }
+
+/** What really happened, which is not always what was asked for. */
+function BatchSaid({ batch: { ids, coins, gems, approved, code, seen }, tasks }: { batch: Batch; tasks: Task[] }) {
+  const some = `${approved === 1 ? 'אושרה' : 'אושרו'} ${tasksOf(approved)} מתוך ${ids.length}.`
+  if (code) {
+    const left = tasks.some(t => t.status === 'submitted' && ids.includes(t.id))
+    return <span>{seen && !left ? 'התשובה לא הגיעה, אבל המטלות האלה כבר לא מחכות לאישור.' : `${approved ? some : ''} ${code === LOCKED ? '' : messageFor(code)}`}</span>
+  }
+  if (!approved) return <span>המטלות האלה כבר לא חיכו לאישור. שום דבר לא אושר שוב.</span>
+  if (approved < ids.length) return <span>{some} השאר כבר לא חיכו לאישור.</span>
+  return <span>אושרו {tasksOf(approved)}: <Coins amount={coins} /> <Gems amount={gems} /></span>
+}
+
+const total = (list: Task[], value: 'personalValue' | 'groupValue') => list.reduce((n, t) => n + t[value], 0)
+
+export function Approvals({ state, act, locked, shown, steps }: {
+  state: ActiveState; act: Act; locked: boolean
+  /** False while another part of the area shows. */
+  shown: boolean
+  /** The first steps of a new home, until they are done. */
+  steps: ComponentChildren
+}) {
   const { members, tasks, balances } = state
   const { joins, submitted, asked, ours, prizes } = waitingFor(state)
   // A task a parent did was never submitted, and has no approval to undo.
@@ -57,6 +92,8 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   const proposals = state.purchases.filter(p => p.status === 'proposed')
 
   const [justApproved, setJustApproved] = useState<string | null>(null)
+  const [batch, setBatch] = useState<Batch | null>(null)
+  const [busy, setBusy] = useState(false)
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [cancelling, setCancelling] = useState<string | null>(null)
@@ -74,17 +111,28 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
     [...joins, ...submitted, ...asked, ...ours, ...prizes].map(x => x.id),
     asked.map(t => (balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice),
     joins.map(m => namesakes(members, m).map(x => [x.id, x.status])),
-    proposals.map(p => p.id), approved.length > 0, fresh?.id, locked
+    proposals.map(p => p.id), approved.length > 0, fresh?.id, batch !== null, lacks(state), locked, shown
   ]), act, { replaces: true })
 
-  useEffect(() => {
-    if (!justApproved) return
-    const timer = setTimeout(() => setJustApproved(null), UNDO_FOR)
-    return () => clearTimeout(timer)
-  }, [justApproved])
-
   const approve = async (t: Task) => {
+    setBatch(null)
     if ((await guard.act('approve_task', { p_task_id: t.id })).ok) setJustApproved(t.id)
+  }
+  /** Those that this screen shows, and no other that arrives meanwhile. */
+  const approveAll = async () => {
+    if (busy) return
+    const b: Batch = { ids: submitted.map(t => t.id), coins: total(submitted, 'personalValue'), gems: total(submitted, 'groupValue'), approved: 0 }
+    setBusy(true)
+    setJustApproved(null)
+    setBatch(null)
+    for (let i = 0; i < b.ids.length && !b.code; i += AT_ONCE) {
+      const r = await guard.act('approve_tasks', { p_task_ids: b.ids.slice(i, i + AT_ONCE) }, { quiet: code => code !== LOCKED })
+      if (r.ok) b.approved += (r.value as { approved: number }).approved
+      else Object.assign(b, { code: r.code, seen: r.seen })
+    }
+    setBusy(false)
+    // The locked area says so by itself.
+    setBatch(b.code === LOCKED && !b.approved ? null : b)
   }
   const closeReject = () => { setRejecting(null); setNote('') }
   const sendBack = async (e: Event) => {
@@ -94,10 +142,13 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
   const who = (id: string | null) => <Who members={members} id={id} />
-  const forWhom = (p: Purchase) => p.kind === 'family' ? 'פרס משפחתי' : <>פרס של {who(p.requestedBy)}</>
+  const forWhom = (p: Purchase) => p.kind === 'family' ? 'לכל המשפחה' : who(p.requestedBy)
+  // The one main button: the only thing that waits, or all of the finished tasks.
+  const main = waitingCount(state) === 1 ? 'go' : 'plain'
+  const many = submitted.length > 1
 
   return (
-    <Section title="מחכה לכם">
+    <Section title="מחכה לכם" class={!waitingCount(state) && lacks(state) ? 'untitled' : ''}>
       <div {...guard.props}>
       {joins.map(m => {
         const others = namesakes(members, m)
@@ -117,45 +168,51 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
         </Item>
       })}
 
+      {many && (
+        <div class="approve-all" role="group" aria-label="כל המטלות שהסתיימו">
+          <p><strong>{tasksOf(submitted.length)} מחכות לאישור.</strong></p>
+          <p class="values"><Coins amount={total(submitted, 'personalValue')} /> לילדים, <Gems amount={total(submitted, 'groupValue')} /> לקופה</p>
+          <Button aria-disabled={busy} onClick={() => { void approveAll() }}>{busy ? 'רק רגע...' : `לאשר את כל ה-${submitted.length}`}</Button>
+          <p class="quiet">או אחת אחת:</p>
+        </div>
+      )}
       {submitted.map(t => (
-        <Item key={t.id} label={t.name} icon={t.icon} title={<bdi>{t.name}</bdi>}>
-          <p>{who(t.assigneeId)} · בוצע, מחכה לאישור</p>
-          <p class="values"><Coins amount={t.personalValue} /> <Gems amount={t.groupValue} /></p>
-          <div class="actions">
-            <Button onClick={() => { void approve(t) }}>לאשר</Button>
-            <Button variant="plain" onClick={() => setRejecting(t.id)}>לדחות</Button>
-          </div>
-        </Item>
+        <Item key={t.id} label={t.name} icon={t.icon} category={t.category} title={<bdi>{t.name}</bdi>}
+          who={<>{who(t.assigneeId)} <span class="values"><Coins amount={t.personalValue} /> <Gems amount={t.groupValue} /></span></>}
+          beside={<>
+            <Button variant={main} onClick={() => { void approve(t) }}>לאשר</Button>
+            <button type="button" class="link" onClick={() => setRejecting(t.id)}>לדחות</button>
+          </>} />
       ))}
 
       {asked.map(t => (
-        <Item key={t.id} label={t.name} icon={t.icon} title={<bdi>{t.name}</bdi>}>
-          <p>{who(t.assigneeId)} · בקשה שהורה יעשה, תמורת <Coins amount={t.buyoutPrice} /></p>
+        <Item key={t.id} label={t.name} icon={t.icon} category={t.category} title={<bdi>{t.name}</bdi>}
+          who={<>{who(t.assigneeId)} <span>בקשה שהורה יעשה, תמורת <Coins amount={t.buyoutPrice} /></span></>}>
           {(balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice &&
             <p class="missing">אין כרגע מספיק <CoinIcon kind="coin" /> בארנק.</p>}
-          <div class="actions">
-            <Button onClick={() => { void guard.act('decide_buyout', { p_task_id: t.id, p_accept: true }) }}>אני אעשה את זה</Button>
-            <Button variant="plain" onClick={() => { void guard.act('decide_buyout', { p_task_id: t.id, p_accept: false }) }}>לא הפעם</Button>
+          <div class="answers">
+            <Button variant={main} onClick={() => { void guard.act('decide_buyout', { p_task_id: t.id, p_accept: true }) }}>אני אעשה את זה</Button>
+            <button type="button" class="link" onClick={() => { void guard.act('decide_buyout', { p_task_id: t.id, p_accept: false }) }}>לא הפעם</button>
           </div>
         </Item>
       ))}
 
       {ours.map(t => (
-        <Item key={t.id} label={t.name} icon={t.icon} title={<bdi>{t.name}</bdi>}>
-          <p>אצל ההורים, לבקשת {who(t.assigneeId)}</p>
-          <div class="actions"><Button onClick={() => { void guard.act('finish_parent_task', { p_task_id: t.id }) }}>סיימתי</Button></div>
-        </Item>
+        <Item key={t.id} label={t.name} icon={t.icon} category={t.category} title={<bdi>{t.name}</bdi>}
+          who={<>אצל ההורים, לבקשת {who(t.assigneeId)}</>}
+          beside={<Button variant={main} onClick={() => { void guard.act('finish_parent_task', { p_task_id: t.id }) }}>סיימתי</Button>} />
       ))}
 
       {prizes.map(p => (
-        <Item key={p.id} label={p.name} icon={p.icon} title={<bdi>{p.name}</bdi>}>
-          <p>{forWhom(p)} · מחכה למסירה</p>
-          <div class="actions"><Button onClick={() => { void guard.act('mark_given', { p_purchase_id: p.id }) }}>נתתי</Button></div>
-          <button type="button" class="link" onClick={() => setCancelling(p.id)}>לבטל ולהחזיר מטבעות</button>
-        </Item>
+        <Item key={p.id} label={p.name} icon={p.icon} title={<bdi>{p.name}</bdi>} who={<>פרס למסירה: {forWhom(p)}</>}
+          beside={<>
+            <Button variant={main} onClick={() => { void guard.act('mark_given', { p_purchase_id: p.id }) }}>נתתי</Button>
+            <button type="button" class="link" onClick={() => setCancelling(p.id)}>לבטל</button>
+          </>} />
       ))}
 
-      {!waitingCount(state) && <p class="quiet">אין כרגע שום דבר שמחכה. 🎉</p>}
+      {!waitingCount(state) && !lacks(state) && <p class="all-clear"><span aria-hidden="true">🎉</span> אין כרגע שום דבר שמחכה.</p>}
+      {steps}
 
       {proposals.length > 0 && (
         <details>
@@ -187,16 +244,15 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
         </details>
       )}
 
-      {/* Always there, so that screen readers hear what appears in it. */}
-      <div class={fresh && 'undo-bar'} role="status">
-        {fresh && <>
+      <Said about={fresh ?? batch} onDone={() => { setJustApproved(null); setBatch(null) }}>
+        {fresh ? <>
           <span>אושר: <bdi>{fresh.name}</bdi></span>
           <Button variant="plain" onClick={() => {
             setJustApproved(null)
             void guard.act('undo_approval', { p_task_id: fresh.id })
           }}>ביטול</Button>
-        </>}
-      </div>
+        </> : batch && <BatchSaid batch={batch} tasks={tasks} />}
+      </Said>
       </div>
 
       <Dialog open={reject !== undefined && !locked} title="להחזיר את המטלה?" onClose={unlessLocked(closeReject)}>
@@ -224,7 +280,6 @@ export function Approvals({ state, act, locked }: { state: ActiveState; act: Act
         onConfirm={() => act('cancel_purchase', { p_purchase_id: close!.id })}>
         {close && <p>ההצבעה על <bdi>{close.name}</bdi> תיסגר. לא ירדו מטבעות מהקופה, והילדים יוכלו להציע שוב.</p>}
       </ConfirmDialog>
-
 
       <ConfirmDialog open={undo !== undefined && !locked} title="לבטל את האישור?" confirm="לבטל את האישור" variant="danger"
         onClose={unlessLocked(() => setUndoing(null))}

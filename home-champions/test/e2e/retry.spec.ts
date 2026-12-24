@@ -1,8 +1,7 @@
 // The server did it, but its answer never arrived, and the person taps again.
 import { expect, test, type Page } from '@playwright/test'
-import { dropAccountAnswer, enter, makeHome, newUser, signIn, type Person } from './home.ts'
+import { dropAccountAnswer, enter, makeHome, newUser, signIn, toPart, type Person } from './home.ts'
 
-const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
 const dialog = (page: Page) => page.getByRole('dialog')
 const lost = (page: Page) => page.getByText('אין חיבור לאינטרנט. נסו שוב.').first()
@@ -76,37 +75,25 @@ test('an only child who proposes again pays once', async ({ page, request }) => 
   expect(await spent(home)).toEqual({ n: 1, sum: -50 })
 })
 
-test('a chore, a prize and an example saved again are there once', async ({ page, request }) => {
+test('a chore and a prize saved again are there once', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner, 'parents')
   const count = async (table: string) => (await home.sql(`select 1 from public.${table}`)).length
 
-  await dropAnswer(page, 'save_chore')
-  const example = region(page, 'מטלות').getByRole('button', { name: 'להוסיף: פינוי מדיח' })
-  await page.waitForTimeout(700)
-  await page.route('**/rpc/get_state', route => route.abort('internetdisconnected'))
-  await example.click()
-  await expect(lost(page)).toBeVisible()
-  // Tapped again before the screen knows.
-  await example.click()
-  await page.waitForTimeout(500)
-  await page.unroute('**/rpc/get_state')
-  await page.evaluate(() => dispatchEvent(new Event('focus')))
-  await expect(card(page, 'פינוי מדיח')).toBeVisible()
-  expect(await count('chores')).toBe(1)
-
+  await toPart(page, 'מטלות')
   await page.getByRole('button', { name: 'מטלה חדשה' }).click()
   await dialog(page).getByLabel('שם המטלה').fill('השקיית עציצים')
   await dialog(page).getByLabel('סוג', { exact: true }).fill('גינה')
   await dropAnswer(page, 'save_chore')
   const save = dialog(page).getByRole('button', { name: 'לשמור' })
   await save.click()
-  await expect.poll(() => count('chores')).toBe(2)
+  await expect.poll(() => count('chores')).toBe(1)
   await expect(save).toBeEnabled()
   await save.click()
   await expect(dialog(page)).toBeHidden()
-  expect(await count('chores')).toBe(2)
+  expect(await count('chores')).toBe(1)
 
+  await toPart(page, 'פרסים')
   await page.getByRole('button', { name: 'פרס חדש' }).click()
   await dialog(page).getByLabel('שם הפרס').fill('ערב גלידה')
   await dialog(page).getByLabel('מחיר').fill('90')

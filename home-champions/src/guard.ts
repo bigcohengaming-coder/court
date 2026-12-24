@@ -8,7 +8,7 @@ const SETTLE = 600
 /**
  * For a list of things that are answered with a tap. `shape` must change whenever its buttons may
  * have moved. While an answer from the list is on its way, and for a moment after the shape changes,
- * taps on whatever is inside the element that gets `props` do nothing. Nothing looks different:
+ * taps on whatever is inside the element that gets `props` do nothing, but for a <summary>. Nothing looks different:
  * it is only marked aria-disabled for that moment.
  * `replaces`: the list appears in place of something that was tapped, so it starts out guarded too.
  */
@@ -49,7 +49,8 @@ export function useListGuard(shape: string, act: Act, { replaces = false } = {})
       ref: box as RefObject<HTMLDivElement>,
       // Capturing, so that the button never hears of it.
       onClickCapture(e: Event) {
-        if (!busy()) return
+        // Opening a line to see what is in it answers nothing.
+        if (!busy() || (e.target as Element).closest('summary')) return
         e.preventDefault()
         e.stopPropagation()
       }

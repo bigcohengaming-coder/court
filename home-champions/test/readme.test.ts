@@ -51,11 +51,12 @@ test('the password snippet changes nothing for an unknown user or a short passwo
 
 test('the guide names only what the app still has', () => {
   for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
-  const app = ['Welcome', 'Enter', 'Account'].map(f => read(`src/screens/${f}.tsx`)).join() +
-    read('src/parents/Members.tsx') + read('src/ui.tsx')
+  const app = ['Welcome', 'Enter', 'Account', 'Install', 'Parents'].map(f => read(`src/screens/${f}.tsx`)).join() +
+    ['Approvals', 'Chores', 'Members', 'Settings', 'Starter'].map(f => read(`src/parents/${f}.tsx`)).join() + read('src/ui.tsx')
   for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'להמשיך עם Google', 'ליצור משתמש',
     'לפתוח את הבית', 'לשתף את הקוד', 'להצטרף שוב', 'המשתמש שלי',
-    'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית']) {
+    'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית',
+    'להעתיק את הקוד', 'אישורים', 'מתחילים כאן', 'רשימה מוכנה', 'אושרו בשבוע האחרון', 'לבטל אישור', 'פרטים ותזכורות', 'הקוד הסודי', 'להוריד גיבוי']) {
     expect(readme, name).toContain(name)
     expect(app, name).toContain(name)
   }

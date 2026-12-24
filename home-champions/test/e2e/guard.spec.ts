@@ -1,6 +1,6 @@
 // A list that moves must not turn one tap into two answers.
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { makeHome, signIn, type Person } from './home.ts'
+import { makeHome, signIn, toPart, unfold, type Person } from './home.ts'
 
 type Home = Awaited<ReturnType<typeof makeHome>>
 
@@ -46,39 +46,43 @@ test('a second tap after an approval does not approve the next one', async ({ pa
   const home = await makeHome(request)
   await submitted(home, 'א כביסה', home.kids[0])
   await submitted(home, 'ב כלים', home.kids[0])
+  // With two left there is still a way to approve them all, and the list stays where it is.
+  await submitted(home, 'ג סלון', home.kids[0])
   await open(page, home.owner, 'parents')
   await settle(page)
   const first = card(page, 'א כביסה')
   const at = await spot(first.getByRole('button', { name: 'לאשר' }))
   await tap(page, at)
-  await expect(region(page, 'מחכה לכם').getByRole('article')).toHaveCount(1, { timeout: 2000 })
+  await expect(region(page, 'מחכה לכם').getByRole('article')).toHaveCount(2, { timeout: 2000 })
   expect(await under(page, at)).toBe('לאשר')
   await tap(page, at)
   await page.waitForTimeout(400)
-  expect(await statuses(home)).toEqual(['done', 'submitted'])
+  expect(await statuses(home)).toEqual(['done', 'submitted', 'submitted'])
 
   // Once the list has been still for a moment, the same tap works.
   await page.waitForTimeout(500)
   await tap(page, at)
-  await expect.poll(() => statuses(home)).toEqual(['done', 'done'])
+  await expect.poll(() => statuses(home)).toEqual(['done', 'done', 'submitted'])
 })
 
 test('an item that arrives just before a tap is not answered by it', async ({ page, request }) => {
   const home = await makeHome(request)
   await submitted(home, 'ב כלים', home.kids[0])
+  // With two left there is still a way to approve them all, and the list stays where it is.
+  await submitted(home, 'ג סלון', home.kids[0])
   await open(page, home.owner, 'parents')
   await settle(page)
   const items = region(page, 'מחכה לכם').getByRole('article')
-  await expect(items).toHaveCount(1)
+  await expect(items).toHaveCount(2)
   const at = await spot(card(page, 'ב כלים').getByRole('button', { name: 'לאשר' }))
   await page.waitForTimeout(700)
   // It sorts first, so it takes the other one's place.
   await submitted(home, 'א כביסה', home.kids[0])
-  await expect(items).toHaveCount(2, { timeout: 3000 })
+  await expect(items).toHaveCount(3, { timeout: 3000 })
   expect(await under(page, at)).toBe('לאשר')
   await tap(page, at)
   await page.waitForTimeout(400)
-  expect(await statuses(home)).toEqual(['submitted', 'submitted'])
+  expect(await statuses(home)).toEqual(['submitted', 'submitted', 'submitted'])
 })
 
 test('the keyboard is not locked out once the list is still', async ({ page, request }) => {
@@ -93,20 +97,6 @@ test('the keyboard is not locked out once the list is still', async ({ page, req
   await page.waitForTimeout(700)
   await approve('ב כלים').press('Enter')
   await expect.poll(() => statuses(home)).toEqual(['done', 'done'])
-})
-
-test('two taps on a starter add one example', async ({ page, request }) => {
-  const home = await makeHome(request)
-  await open(page, home.owner, 'parents')
-  await settle(page)
-  const starters = region(page, 'מטלות').getByRole('button', { name: /^להוסיף:/ })
-  const at = await spot(starters.first())
-  await tap(page, at)
-  await expect(starters).toHaveCount(2, { timeout: 2000 })
-  expect(await under(page, at)).toMatch(/^להוסיף/)
-  await tap(page, at)
-  await page.waitForTimeout(400)
-  expect(await home.sql('select 1 from public.chores')).toHaveLength(1)
 })
 
 test('two taps on the board hand in one task', async ({ page, request }) => {
@@ -165,12 +155,18 @@ test('the tap that opened the area does not answer what appears under it', async
 test('a role is not switched by a tap meant for what was there before', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner, 'parents')
+  await toPart(page, 'בית')
+  await unfold(card(page, 'נועה'))
   await settle(page)
   const boy = card(page, 'נועה').getByRole('button', { name: 'ילד', exact: true })
   await expect(boy).toBeVisible()
-  // It appears above the members, and pushes them down.
-  await submitted(home, 'א כביסה', home.kids[0])
-  await expect(card(page, 'א כביסה').first()).toBeVisible()
+  // Someone who is let in appears above her, and pushes her down.
+  const dan = await home.member()
+  await dan.rpc('join_household', { p_code: home.joinCode, p_name: 'דן' })
+  await home.sql(`update public.members set created_at = now() - interval '1 day' where name = 'דן'`)
+  const [{ id }] = await home.sql(`select id from public.members where name = 'דן'`)
+  await home.owner.rpc('decide_member', { p_member_id: id, p_approve: true, p_role: 'child', p_gender: 'male' })
+  await expect(card(page, 'דן')).toBeVisible()
   await boy.evaluate((e: HTMLElement) => e.click())
   await page.waitForTimeout(400)
   const gender = async () => (await home.sql(`select gender from public.members where name = 'נועה'`))[0].gender

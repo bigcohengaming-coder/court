@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks'
 import { isInstalled, isIOS } from '../device'
 import type { Act, ActiveState } from '../types'
 import { Button, Field, Section } from '../ui'
+import { Entry } from './Entry'
 
 function HomeForm({ state: { household }, act }: { state: ActiveState; act: Act }) {
   // Only what was changed here; the rest keeps following the home.
@@ -30,7 +31,7 @@ function HomeForm({ state: { household }, act }: { state: ActiveState; act: Act 
   }
 
   return (
-    <form class="card" noValidate onSubmit={save}>
+    <form noValidate onSubmit={save}>
       <Field label="שם הבית" value={name} maxLength={30} autocomplete="off" error={errors.name} onInput={e => edit({ name: e.currentTarget.value })} />
       <Field label="תזכורת על מטלות פנויות" type="time" value={open} error={errors.open} onInput={e => edit({ open: e.currentTarget.value })} />
       <Field label="תזכורת על מטלה שלא הסתיימה" type="time" value={mine} error={errors.mine} onInput={e => edit({ mine: e.currentTarget.value })} />
@@ -58,7 +59,7 @@ function PinChange({ act }: { act: Act }) {
   const numeric = { type: 'password', inputMode: 'numeric', autocomplete: 'off', maxLength: 6, dir: 'ltr' } as const
 
   return (
-    <form class="card" noValidate onSubmit={save}>
+    <form noValidate onSubmit={save}>
       <Field {...numeric} label="קוד סודי חדש" hint="4 עד 6 ספרות" value={pin} error={errors.pin}
         onInput={e => setPin(e.currentTarget.value)} />
       <Field {...numeric} label="שוב את הקוד החדש" value={again} error={errors.again}
@@ -104,7 +105,7 @@ function Backup({ act }: { act: Act }) {
   }
 
   return (
-    <div class="card wide">
+    <div>
       <p>קובץ עם המטלות, הפרסים וכל ההיסטוריה. כדאי לשמור מדי פעם.</p>
       <Button variant="plain" onClick={() => { void backup() }}>להוריד גיבוי</Button>
       {ready && <p><Button onClick={() => { void save(ready) }}>לשמור את הקובץ</Button></p>}
@@ -113,11 +114,16 @@ function Backup({ act }: { act: Act }) {
 }
 
 export function Settings({ state, act }: { state: ActiveState; act: Act }) {
+  const { name, remindOpenAt, remindMineAt } = state.household
   return (
     <Section title="הגדרות">
-      <HomeForm state={state} act={act} />
-      <PinChange act={act} />
-      <Backup act={act} />
+      <div class="entries">
+        <Entry label="פרטים ותזכורות" icon="🏠" about={<><span><bdi>{name}</bdi></span> <span>תזכורות: <bdi>{remindOpenAt}</bdi>, <bdi>{remindMineAt}</bdi></span></>}>
+          <HomeForm state={state} act={act} />
+        </Entry>
+        <Entry label="הקוד הסודי" icon="🔑" about={<span>להחליף את הקוד של האזור הזה</span>}><PinChange act={act} /></Entry>
+        <Entry label="גיבוי" icon="💾" about={<span>לשמור עותק של הנתונים</span>}><Backup act={act} /></Entry>
+      </div>
     </Section>
   )
 }

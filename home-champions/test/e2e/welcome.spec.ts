@@ -191,6 +191,7 @@ test('one Google account on two phones: the second to finish is told of the firs
   await fillUser(other, { username: 'other', password: 'other-password' })
   await expect(existing(other)).toBeFocused()
   await expect(other.locator('main')).toContainText('מחובר למשתמש noa')
+  await expect(other.locator('main')).toContainText('המשתמש כבר נוצר קודם, והסיסמה שלו לא השתנתה')
   await button(other, 'להמשיך').click()
   await expect(heading(other, 'שלום נועה!')).toBeVisible()
   await button(other, 'התנתקות').click()

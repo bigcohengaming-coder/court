@@ -305,24 +305,3 @@ export function IconPicker({ icons, value, onChange, error }: IconPickerProps) {
     </fieldset>
   )
 }
-
-export type Starter = { name: string; icon: string; detail: string; add: () => void }
-
-/** Examples to add with one tap, for a home that is just starting. */
-export function Starters({ items }: { items: Starter[] }) {
-  if (!items.length) return null
-  return (
-    <div class="starters">
-      <p class="quiet">אפשר להתחיל מדוגמאות, ולשנות אחר כך:</p>
-      <ul class="rows">
-        {items.map(s => (
-          <li key={s.name}>
-            <span aria-hidden="true">{s.icon}</span>
-            <span class="grow"><bdi>{s.name}</bdi><small>{s.detail}</small></span>
-            <Button variant="plain" aria-label={`להוסיף: ${s.name}`} onClick={s.add}>להוסיף</Button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}

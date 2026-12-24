@@ -1,31 +1,15 @@
 // The chores: what appears on the board, and who gets asked to do it.
 import { useRef, useState } from 'preact/hooks'
-import { useListGuard } from '../guard'
-import { useRequests } from '../requests'
+import { DAY_NAMES, DAYS, KINDS, whenOf } from '../ready-made'
 import type { Act, ActiveState, Chore, Task } from '../types'
-import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Name, Section, Starters } from '../ui'
+import { Blank, Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Name, Section } from '../ui'
+import { Entry } from './Entry'
 
 const ICONS = [
   '🧺', '👕', '🧦', '🍽️', '🫧', '🧽', '🗑️', '♻️', '🧹', '🪣', '🛏️', '🧸',
   '📚', '🐶', '🐱', '🐠', '🪴', '🌿', '🛒', '🍳', '🥪', '🚿', '🚽', '🚗'
 ]
-const DAYS = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש']
-const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת']
 const RECURRENCES = [['once', 'חד-פעמית'], ['daily', 'כל יום'], ['weekdays', 'בימים קבועים']] as const
-
-type Draft = Omit<Chore, 'id'>
-
-const EXAMPLES: Draft[] = ([
-  ['קיפול כביסה', '🧺', 'כביסה', 10, 5],
-  ['פינוי מדיח', '🍽️', 'מטבח', 5, 5],
-  ['הוצאת זבל', '🗑️', 'ניקיון', 5, 3]
-] as const).map(([name, icon, category, personalValue, groupValue]) =>
-  ({ name, icon, category, personalValue, groupValue, buyoutPrice: personalValue * 2, recurrence: 'daily', weekdays: [] }))
-
-const when = ({ recurrence, weekdays }: Draft) =>
-  recurrence === 'once' ? 'חד-פעמית'
-    : recurrence === 'daily' ? 'כל יום'
-      : `בימים ${weekdays.map(d => DAYS[d]).join(', ')}`
 
 const doubled = (personal: number) => Math.min(10000, Math.max(1, personal * 2))
 const whole = (s: string, min: number) => /^\d+$/.test(s) && Number(s) >= min && Number(s) <= 10000
@@ -78,13 +62,11 @@ function ChoreForm({ chore, categories, act, onDone }: {
       <IconPicker icons={ICONS} value={icon} onChange={setIcon} error={errors.icon} />
       <Field label="סוג" value={category} maxLength={30} autocomplete="off" error={errors.category} hint="למשל: כביסה"
         onInput={e => setCategory(e.currentTarget.value)} />
-      {categories.length > 0 && (
-        <div class="chips" role="group" aria-label="סוגים קיימים">
-          {categories.map(c => (
-            <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}><bdi>{c}</bdi></button>
-          ))}
-        </div>
-      )}
+      <div class="chips" role="group" aria-label="לבחור במקום לכתוב">
+        {categories.map(c => (
+          <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}><bdi>{c}</bdi></button>
+        ))}
+      </div>
       <div class="pair">
         <Field label="שווי אישי 🪙" value={personal} inputMode="numeric" autocomplete="off" error={errors.personal}
           onInput={e => setPersonal(e.currentTarget.value)} />
@@ -121,10 +103,10 @@ function ChoreForm({ chore, categories, act, onDone }: {
   )
 }
 
-export function Chores({ state, act, locked, shape }: {
+export function Chores({ state, act, locked, onList }: {
   state: ActiveState; act: Act; locked: boolean
-  /** Changes whenever something above or in this section moves. */
-  shape: string
+  /** Opens the ready-made list. */
+  onList: () => void
 }) {
   const { chores = [], tasks, members } = state
   /** A chore's id, or 'new'. */
@@ -144,18 +126,6 @@ export function Chores({ state, act, locked, shape }: {
   const leftovers = movable.filter(t => t.status === 'claimed' && !chores.some(c => c.id === t.choreId))
   const who = (t: Task) => <Name members={members} id={t.assigneeId} />
 
-  // Offered to a home that had none, and kept up while the examples are being added.
-  const offering = useRef(false)
-  if (!chores.length) offering.current = true
-  const examples = offering.current ? EXAMPLES.filter(x => !chores.some(c => c.name === x.name)) : []
-
-  const guard = useListGuard(shape, act, { replaces: true })
-  const requests = useRequests(state)
-  const add = (p: Draft) => {
-    requests.begin(p.name)
-    void requests.send(p.name, requestId => guard.act('save_chore', { p: { ...p, requestId } }))
-  }
-
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
 
@@ -166,47 +136,49 @@ export function Chores({ state, act, locked, shape }: {
 
   return (
     <Section title="מטלות">
-      <div class="wide"><Button onClick={() => setEditing('new')}>מטלה חדשה</Button></div>
-      <div {...guard.props}>
-        <Starters items={examples.map(x => ({
-          name: x.name, icon: x.icon, detail: `${when(x)} · ${x.personalValue} 🪙 · ${x.groupValue} 💎`,
-          add: () => add(x)
-        }))} />
-      </div>
-      {chores.map(c => {
-        const task = movable.find(t => t.choreId === c.id)
-        return (
-          <article key={c.id} class="card" aria-label={c.name}>
-            <div class="title-row">
-              <span class="icon" aria-hidden="true">{c.icon}</span>
-              <h3><bdi>{c.name}</bdi></h3>
-            </div>
-            <p class="quiet"><bdi>{c.category}</bdi> · {when(c)}{task && (task.status === 'open' ? ' · פנויה בלוח' : <> · אצל {who(task)}</>)}</p>
-            <p class="values"><Coins amount={c.personalValue} /> <Gems amount={c.groupValue} /></p>
-            <div class="actions compact">
-              {task && giveAndTake(task)}
-              <Button variant="plain" onClick={() => setEditing(c.id)}>עריכה</Button>
-              <Button variant="plain" onClick={() => setArchiving(c.id)}>להסיר</Button>
-            </div>
-          </article>
-        )
-      })}
-      {leftovers.map(t => (
-        <article key={t.id} class="card" aria-label={t.name}>
-          <div class="title-row">
-            <span class="icon" aria-hidden="true">{t.icon}</span>
-            <h3><bdi>{t.name}</bdi></h3>
+      {chores.length > 0
+        ? <div class="actions add">
+          <Button onClick={() => setEditing('new')}>מטלה חדשה</Button>
+          <Button variant="plain" onClick={onList}>רשימה מוכנה</Button>
+        </div>
+        : <Blank icon="📋" title="עוד אין מטלות">
+          <p>הכי מהר לסמן מרשימה מוכנה, עם ערכים שכבר מתאימים זה לזה.</p>
+          <div class="actions">
+            <Button onClick={onList}>רשימה מוכנה</Button>
+            <Button variant="plain" onClick={() => setEditing('new')}>מטלה חדשה</Button>
           </div>
-          <p class="quiet">הוסרה מהרשימה · אצל {who(t)}</p>
-          <div class="actions compact">{giveAndTake(t)}</div>
-        </article>
-      ))}
+        </Blank>}
+      {chores.length > 0 && <p class="quiet">לוחצים על מטלה כדי להקצות, לערוך או להסיר.</p>}
+      <div class="entries">
+        {chores.map(c => {
+          const task = movable.find(t => t.choreId === c.id)
+          return (
+            <Entry key={c.id} label={c.name} icon={c.icon} category={c.category}
+              about={<>
+                <span><bdi class="kind">{c.category}</bdi> · {whenOf(c)}</span>
+                {task && <span>{task.status === 'open' ? 'פנויה בלוח' : <>אצל {who(task)}</>}</span>}
+              </>}
+              end={<><Coins amount={c.personalValue} /> <Gems amount={c.groupValue} /></>}>
+              <div class="actions compact">
+                {task && giveAndTake(task)}
+                <Button variant="plain" onClick={() => setEditing(c.id)}>עריכה</Button>
+                <button type="button" class="link" onClick={() => setArchiving(c.id)}>להסיר</button>
+              </div>
+            </Entry>
+          )
+        })}
+        {leftovers.map(t => (
+          <Entry key={t.id} label={t.name} icon={t.icon} category={t.category} about={<span>הוסרה מהרשימה · אצל {who(t)}</span>}>
+            <div class="actions compact">{giveAndTake(t)}</div>
+          </Entry>
+        ))}
+      </div>
 
       <Dialog open={(editing === 'new' || chore !== null) && !locked} title={editing === 'new' ? 'מטלה חדשה' : 'עריכת מטלה'}
         onClose={unlessLocked(() => setEditing(null))}>
         {editing !== null && (
           <ChoreForm key={editing} chore={chore} act={act} onDone={() => setEditing(null)}
-            categories={[...new Set(chores.map(c => c.category))]} />
+            categories={[...new Set([...chores.map(c => c.category), ...KINDS])]} />
         )}
       </Dialog>
 

@@ -1,9 +1,11 @@
 // Who is in the home. Every parent sees the usernames and sets new passwords; the rest is the owner's.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { useListGuard } from '../guard'
+import { Avatar } from '../screens/Avatar'
 import { errorsFor, fieldOf, Form, mistakes, NewPasswordField, type Errors, type Values } from '../screens/Form'
 import type { Act, ActiveState, Member } from '../types'
 import { Button, CoinIcon, ConfirmDialog, Dialog, Section, ShareJoinCode } from '../ui'
+import { Entry } from './Entry'
 
 /** What a member can be: the role, with a child's gender. */
 export const MEMBER_KINDS = [
@@ -70,10 +72,10 @@ function NewPassword({ of, mine, act, onClose }: { of: Member; mine: boolean; ac
   )
 }
 
-export function Members({ state: { me, members, household, balances }, act, locked, shape }: {
+export function Members({ state: { me, members, household, balances }, act, locked, shown }: {
   state: ActiveState; act: Act; locked: boolean
-  /** Changes whenever something above or in this section moves. */
-  shape: string
+  /** False while another part of the area shows. */
+  shown: boolean
 }) {
   const active = members.filter(m => m.status === 'active')
   const removed = members.filter(m => m.status === 'removed')
@@ -84,20 +86,18 @@ export function Members({ state: { me, members, household, balances }, act, lock
   const change = active.find(m => m.id === changing?.id && !isKind(m, changing.to))
   const remove = active.find(m => m.id === removing)
   const reset = active.find(m => m.id === resetting)
-  const guard = useListGuard(shape, act, { replaces: true })
+  const guard = useListGuard(JSON.stringify([active, locked, shown]), act, { replaces: true })
 
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
 
   return (
     <Section title="בני הבית">
-      <div {...guard.props}>
+      <p class="quiet">לוחצים על שם כדי לקבוע סיסמה חדשה{me.isOwner && ', לשנות תפקיד או להסיר'}.</p>
+      <div class="entries" {...guard.props}>
       {active.map(m => (
-        <article key={m.id} class="card" aria-label={m.name}>
-          <h3><bdi>{m.name}</bdi></h3>
-          {m.isOwner && <p class="quiet">הורה · החשבון שפתח את הבית</p>}
-          {!m.isOwner && !me.isOwner && <p class="quiet">{MEMBER_KINDS.find(k => isKind(m, k))?.label}</p>}
-          <p><Username of={m} /></p>
+        <Entry key={m.id} label={m.name} icon={<Avatar members={members} id={m.id} />}
+          about={<><span>{MEMBER_KINDS.find(k => isKind(m, k))?.label}{m.isOwner && ' · החשבון שפתח את הבית'}</span> <Username of={m} /></>}>
           {me.isOwner && !m.isOwner && (
             <div class="switch" role="group" aria-label={`התפקיד של ${m.name}`}>
               {MEMBER_KINDS.map(k => (
@@ -112,15 +112,15 @@ export function Members({ state: { me, members, household, balances }, act, lock
           )}
           <div class="actions compact">
             <Button variant="plain" onClick={() => setResetting(m.id)}>סיסמה חדשה</Button>
-            {me.isOwner && !m.isOwner && <Button variant="plain" onClick={() => setRemoving(m.id)}>להסיר</Button>}
+            {me.isOwner && !m.isOwner && <button type="button" class="link" onClick={() => setRemoving(m.id)}>להסיר</button>}
           </div>
-        </article>
+        </Entry>
       ))}
       </div>
 
       {me.isOwner && (
-        <div class="card wide">
-          <h3>קוד הצטרפות</h3>
+        <div class="card invite" id="join-code" tabIndex={-1}>
+          <h3>להזמין לבית: קוד הצטרפות</h3>
           <ShareJoinCode code={household.joinCode!} />
           <button type="button" class="link" onClick={() => setRotating(true)}>להחליף קוד</button>
         </div>

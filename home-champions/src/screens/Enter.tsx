@@ -131,7 +131,7 @@ export function Existing({ username, onDone }: { username: string; onDone: () =>
       <h2 ref={heading} tabIndex={-1}>כבר יש כאן משתמש</h2>
       <Card class="wide">
         <p>הטלפון הזה מחובר למשתמש <strong class="username"><bdi>{username}</bdi></strong>.</p>
-        <p>לא יצרנו משתמש חדש, והסיסמה של המשתמש הזה לא השתנתה.</p>
+        <p>המשתמש כבר נוצר קודם, והסיסמה שלו לא השתנתה.</p>
       </Card>
       <div class="stack"><Button onClick={onDone}>להמשיך</Button></div>
     </>

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { enter, leave, makeHome, PASSWORD, signIn, type Person } from './home.ts'
+import { enter, leave, makeHome, PASSWORD, signIn, toPart, unfold, type Person } from './home.ts'
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true })
@@ -15,6 +15,12 @@ async function open(page: Page, who: Person) {
   await signIn(page.context(), who)
   await page.goto('/?tab=parents')
   await expect(tab(page)).toBeVisible()
+}
+
+/** To one of the parts, and until its lists take taps. */
+async function inPart(page: Page, name: string) {
+  await toPart(page, name)
+  await page.waitForTimeout(700)
 }
 
 /** Ends the unlocking, as ten minutes away would, without telling the phone. */
@@ -69,6 +75,7 @@ test('PIN opens the area and it locks again', async ({ page, request }) => {
 test('a call that finds the area locked keeps what was typed', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'מטלות')
   await page.getByRole('button', { name: 'מטלה חדשה' }).click()
   await dialog(page).getByLabel('שם המטלה').fill('השקיית עציצים')
   await dialog(page).getByLabel('סוג').fill('גינה')
@@ -147,7 +154,7 @@ test('approvals gathers tasks, buyouts and prizes to give in one list', async ({
   await expect(waiting(page).getByRole('article')).toHaveCount(2)
 
   await card(page, 'משקה ריבר').getByRole('button', { name: 'נתתי' }).click()
-  await card(page, 'יוגורט').getByRole('button', { name: 'לבטל ולהחזיר מטבעות' }).click()
+  await card(page, 'יוגורט').getByRole('button', { name: 'לבטל' }).click()
   await dialog(page).getByRole('button', { name: 'לבטל ולהחזיר' }).click()
   await expect(waiting(page)).toContainText('אין כרגע שום דבר שמחכה')
   await expect(tab(page).locator('.badge')).toHaveCount(0)
@@ -175,6 +182,7 @@ test('an approval can be undone from the list of the approved', async ({ page, r
 test('add and edit a chore', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'מטלות')
   const chores = region(page, 'מטלות')
   await chores.getByRole('button', { name: 'מטלה חדשה' }).click()
   await dialog(page).getByRole('button', { name: 'לשמור' }).click()
@@ -199,6 +207,7 @@ test('add and edit a chore', async ({ page, request }) => {
   await expect(dialog(page)).toBeHidden()
   await expect(card(page, 'האכלת הכלב')).toContainText('בימים א, ג')
 
+  await unfold(card(page, 'האכלת הכלב'))
   await card(page, 'האכלת הכלב').getByRole('button', { name: 'עריכה' }).click()
   await expect(dialog(page)).toContainText('גם על המטלה שבלוח אם היא עוד פנויה')
   await expect(dialog(page)).toContainText('מטלה שכבר נלקחה נשארת כמו שהייתה')
@@ -234,9 +243,11 @@ test('a claimed task can move to another child or back to the board', async ({ p
   const id = await home.addTask({ name: 'קיפול כביסה' })
   await noa.rpc('claim_task', { p_task_id: id })
   await open(page, home.owner)
+  await inPart(page, 'מטלות')
   const chore = card(page, 'קיפול כביסה')
   const task = async () => (await home.sql('select status, assignee_id from public.tasks'))[0]
   await expect(chore).toContainText('אצל נועה')
+  await unfold(chore)
 
   await chore.getByRole('button', { name: 'להקצות' }).click()
   await expect(dialog(page)).toContainText('המטלה עכשיו אצל נועה')
@@ -267,6 +278,8 @@ test('a claimed task whose chore was removed can still be taken back', async ({ 
   await home.kids[0].rpc('claim_task', { p_task_id: id })
   await home.owner.rpc('archive_chore', { p_id: (await home.sql('select id from public.chores'))[0].id })
   await open(page, home.owner)
+  await inPart(page, 'מטלות')
+  await unfold(card(page, 'קיפול כביסה'))
   await card(page, 'קיפול כביסה').getByRole('button', { name: 'להחזיר ללוח' }).click()
   await expect(dialog(page)).toContainText('היא תתבטל')
   await dialog(page).getByRole('button', { name: 'להחזיר ללוח' }).click()
@@ -295,6 +308,7 @@ test('a parent closes a family vote that is stuck', async ({ page, request }) =>
 test('add and edit a prize', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'פרסים')
   await region(page, 'פרסים').getByRole('button', { name: 'פרס חדש' }).click()
   await dialog(page).getByLabel('שם הפרס').fill('ערב גלידה')
   await dialog(page).getByRole('button', { name: '🍦' }).click()
@@ -303,6 +317,7 @@ test('add and edit a prize', async ({ page, request }) => {
   await dialog(page).getByRole('button', { name: 'לשמור' }).click()
   await expect(card(page, 'ערב גלידה')).toContainText('90 💎')
 
+  await unfold(card(page, 'ערב גלידה'))
   await card(page, 'ערב גלידה').getByRole('button', { name: 'עריכה' }).click()
   await expect(dialog(page).getByRole('button', { name: 'משפחתי' })).toHaveCount(0)
   await dialog(page).getByLabel('מחיר').fill('120')
@@ -314,30 +329,6 @@ test('add and edit a prize', async ({ page, request }) => {
   await expect(card(page, 'ערב גלידה')).toHaveCount(0)
 })
 
-test('an empty home offers examples, added one tap at a time', async ({ page, request }) => {
-  const home = await makeHome(request)
-  await open(page, home.owner)
-  const counts = async () => (await home.sql(
-    `select (select count(*) from public.chores)::int as chores, (select count(*) from public.prizes)::int as prizes`))[0]
-  const chores = region(page, 'מטלות'), prizes = region(page, 'פרסים')
-  await expect(chores.getByRole('button', { name: /^להוסיף:/ })).toHaveCount(3)
-  await expect(prizes.getByRole('button', { name: /^להוסיף:/ })).toHaveCount(7)
-  expect(await counts()).toEqual({ chores: 0, prizes: 0 })
-
-  await chores.getByRole('button', { name: 'להוסיף: פינוי מדיח' }).click()
-  await expect(card(page, 'פינוי מדיח')).toBeVisible()
-  await expect(chores.getByRole('button', { name: /^להוסיף:/ })).toHaveCount(2)
-  await prizes.getByRole('button', { name: 'להוסיף: ערב פיצה' }).click()
-  await expect(card(page, 'ערב פיצה')).toContainText('150 💎')
-  await expect(prizes.getByRole('button', { name: /^להוסיף:/ })).toHaveCount(6)
-  expect(await counts()).toEqual({ chores: 1, prizes: 1 })
-
-  // A home that already has some is not offered any.
-  await page.reload()
-  await expect(card(page, 'ערב פיצה')).toBeVisible()
-  await expect(page.getByRole('button', { name: /^להוסיף:/ })).toHaveCount(0)
-})
-
 test('another parent sees who is in the home, and manages only passwords', async ({ page, request }) => {
   const home = await makeHome(request)
   const dad = await home.admit(await home.member('dad'), 'אבא', 'parent')
@@ -345,11 +336,13 @@ test('another parent sees who is in the home, and manages only passwords', async
   await home.owner.rpc('remove_member', { p_member_id: home.kids[2].memberId })
   await ask(home, 'תמר')
   await open(page, dad)
+  await inPart(page, 'בית')
   const members = region(page, 'בני הבית')
   await expect(members.getByRole('article')).toHaveCount(4)
   await expect(card(page, 'אמא')).toContainText('mom')
   await expect(card(page, 'אבא')).toContainText('dad')
   await expect(card(page, 'נועה')).toContainText('ילדה')
+  for (const name of ['אמא', 'אבא', 'נועה', 'איתי']) await unfold(card(page, name))
   // One button on each, and nothing under the list.
   await expect(members.getByRole('button')).toHaveText(Array(4).fill('סיסמה חדשה'))
   await expect(members.getByTestId('join-code')).toHaveCount(0)
@@ -383,7 +376,8 @@ test('any parent sets a new password, and only it works from then on', async ({ 
   const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
   await dad.rpc('parent_unlock', { p_pin: '1234' })
   await open(page, dad)
-  await page.waitForTimeout(700)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'נועה'))
   await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await expect(dialog(page)).toContainText('שם המשתמש: noa')
   await expect(dialog(page)).toContainText('למסור')
@@ -421,7 +415,8 @@ test('a parent sets a new password for themselves, and stays signed in on this p
   const phone = await otherPhone(browser, 'dad')
   await dad.rpc('parent_unlock', { p_pin: '1234' })
   await open(page, dad)
-  await page.waitForTimeout(700)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'אבא'))
   await card(page, 'אבא').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await expect(dialog(page)).not.toContainText('למסור')
   await expect(dialog(page)).toContainText('בכל טלפון')
@@ -446,9 +441,10 @@ test('a parent whose own new password was set, but not signed in with, signs in 
   const dad = await home.admit(await home.member('dad', PASSWORD), 'אבא', 'parent')
   await dad.rpc('parent_unlock', { p_pin: '1234' })
   await open(page, dad)
+  await inPart(page, 'בית')
   await page.route('**/functions/v1/account', route =>
     route.request().postDataJSON().action === 'sign_in' ? route.abort('internetdisconnected') : route.fallback())
-  await page.waitForTimeout(700)
+  await unfold(card(page, 'אבא'))
   await card(page, 'אבא').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await dialog(page).getByLabel('סיסמה').fill(NEW)
   await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
@@ -463,8 +459,9 @@ test('a parent whose own new password was set, but not signed in with, signs in 
 test('a password that the server finds weak is said once, at the field', async ({ page, request }) => {
   const home = await makeHome(request, ['נועה'])
   await open(page, home.owner)
+  await inPart(page, 'בית')
   await page.route('**/functions/v1/account', route => route.fulfill({ json: { error: 'weak_password' } }))
-  await page.waitForTimeout(700)
+  await unfold(card(page, 'נועה'))
   await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await dialog(page).getByLabel('סיסמה').fill(NEW)
   await dialog(page).getByRole('button', { name: 'להחליף סיסמה' }).click()
@@ -477,7 +474,8 @@ test('a new password in a locked area asks for the PIN, and then goes on', async
   const home = await makeHome(request, [])
   await home.admit(await home.member('noa', PASSWORD), 'נועה')
   await open(page, home.owner)
-  await page.waitForTimeout(700)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'נועה'))
   await card(page, 'נועה').getByRole('button', { name: 'סיסמה חדשה' }).click()
   await dialog(page).getByLabel('סיסמה').fill(NEW)
   await expire(home)
@@ -519,10 +517,12 @@ for (const role of ['child', 'parent'] as const) {
 test('members: gender, role, removal and the join code', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'בית')
   const members = region(page, 'בני הבית')
   const noa = card(page, 'נועה')
   const member = async (name: string) =>
     (await home.sql('select role, gender, status from public.members where name = $1', [name]))[0]
+  for (const name of ['אמא', 'נועה', 'מיה']) await unfold(card(page, name))
   await expect(noa.getByRole('button', { name: 'ילדה' })).toHaveAttribute('aria-pressed', 'true')
   await expect(card(page, 'אמא').getByRole('button')).toHaveText(['סיסמה חדשה'])
 
@@ -551,6 +551,9 @@ test('members: gender, role, removal and the join code', async ({ page, request 
 test('settings: home name, reminder times and a new PIN', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'פרטים ותזכורות'))
+  await unfold(card(page, 'הקוד הסודי'))
   const settings = region(page, 'הגדרות')
   await settings.getByLabel('שם הבית').fill('הבית של כהן')
   await settings.getByLabel('תזכורת על מטלות פנויות').fill('15:30')
@@ -595,6 +598,8 @@ const NAME = /^champions-backup-\d{4}-\d{2}-\d{2}\.json$/
 test('the backup downloads as a JSON file', async ({ page, request }) => {
   const home = await backupHome(request)
   await open(page, home.owner)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'גיבוי'))
   const [download] = await Promise.all([
     page.waitForEvent('download'), page.getByRole('button', { name: 'להוריד גיבוי' }).click()
   ])
@@ -617,6 +622,8 @@ test('on an installed iPhone the backup is shared as a file, on a second tap if 
   })
   const home = await backupHome(request)
   await open(page, home.owner)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'גיבוי'))
   await page.getByRole('button', { name: 'להוריד גיבוי' }).click()
   await page.getByRole('button', { name: 'לשמור את הקובץ' }).click()
   await expect.poll(() => page.evaluate(() => (window as any).shared?.name ?? '')).toMatch(NAME)
@@ -659,10 +666,16 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
   const fine = { wide: 0, small: [], cut: 0 }
   await page.waitForTimeout(700)
   await page.getByText('בהצבעה אצל הילדים').click()
-  await page.getByText('הוסרו מהבית').click()
   await expect(card(page, `בקשת הצטרפות: ${longest}`).getByRole('note')).toBeVisible()
   expect(await faults()).toEqual(fine)
 
+  await inPart(page, 'בית')
+  await page.getByText('הוסרו מהבית').click()
+  await unfold(card(page, 'אביגיל-שושנה בת-ציון'))
+  expect(await faults()).toEqual(fine)
+  await inPart(page, 'מטלות')
+  for (const name of ['פנויה', 'אצל ילדה']) await unfold(card(page, name))
+  expect(await faults()).toEqual(fine)
   await page.getByRole('button', { name: 'מטלה חדשה' }).click()
   await dialog(page).getByRole('button', { name: 'בימים קבועים' }).click()
   expect(await faults()).toEqual(fine)
@@ -675,9 +688,11 @@ test('at 320px the parents area and its dialogs fit, with targets of 44px', asyn
     expect(await faults()).toEqual(fine)
     await dialog(page).getByRole('button', { name: 'חזרה' }).click()
   }
+  await inPart(page, 'פרסים')
   await region(page, 'פרסים').getByRole('button', { name: 'פרס חדש' }).click()
   expect(await faults()).toEqual(fine)
   await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  await inPart(page, 'בית')
   await card(page, 'אביגיל-שושנה בת-ציון').getByRole('button', { name: 'סיסמה חדשה' }).click()
   expect(await faults()).toEqual(fine)
 })
@@ -707,6 +722,8 @@ for (const [which, ms] of [['ahead', 3_600_000], ['behind', -3_600_000]] as cons
 test('settings are checked field by field', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'בית')
+  await unfold(card(page, 'פרטים ותזכורות'))
   const settings = region(page, 'הגדרות')
   const name = settings.getByLabel('שם הבית')
   const free = settings.getByLabel('תזכורת על מטלות פנויות')
@@ -732,6 +749,7 @@ test('settings are checked field by field', async ({ page, request }) => {
 test('a cleared buyout price is said, not silently replaced', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
+  await inPart(page, 'מטלות')
   await page.getByRole('button', { name: 'מטלה חדשה' }).click()
   await dialog(page).getByLabel('שם המטלה').fill('כביסה')
   await dialog(page).getByLabel('סוג', { exact: true }).fill('כביסה')

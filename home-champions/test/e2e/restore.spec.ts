@@ -1,6 +1,6 @@
 // Leaving the home by mistake, and coming back with all the coins.
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { makeHome, signIn, type Person } from './home.ts'
+import { makeHome, signIn, toPart, unfold, type Person } from './home.ts'
 
 type Home = Awaited<ReturnType<typeof makeHome>>
 
@@ -11,7 +11,7 @@ const dialog = (page: Page) => page.getByRole('dialog')
 async function parents(page: Page, who: Person) {
   await signIn(page.context(), who)
   await page.goto('/?tab=parents')
-  await expect(region(page, 'בני הבית')).toBeVisible()
+  await expect(region(page, 'מחכה לכם')).toBeVisible()
 }
 
 /** Opened from the home-screen icon, which is where an iPhone may come back in. */
@@ -32,14 +32,16 @@ test('removing keeps the coins, and the child is told how to come back', async (
   const [noa] = home.kids
   await home.give(45, noa)
   await parents(page, home.owner)
+  await toPart(page, 'בית')
   await expect(page.getByText('הוסרו מהבית')).toHaveCount(0)
+  await unfold(card(page, 'נועה'))
   await card(page, 'נועה').getByRole('button', { name: 'להסיר' }).click()
   await expect(dialog(page)).toContainText('45 🪙')
   await expect(dialog(page)).toContainText('המטבעות לא נמחקים')
   await expect(dialog(page)).toContainText('קוד ההצטרפות')
   await dialog(page).getByRole('button', { name: 'להסיר' }).click()
   await expect(card(page, 'נועה')).toHaveCount(0)
-  const gone = region(page, 'בני הבית').locator('details')
+  const gone = region(page, 'בני הבית').locator('details').filter({ hasText: 'הוסרו מהבית' })
   await gone.getByText('הוסרו מהבית (1)').click()
   await expect(gone).toContainText('קוד ההצטרפות')
   // The username, which the way back starts with.

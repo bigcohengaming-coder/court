@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { build, preview } from 'vite'
-import { enter, leave, makeHome, PASSWORD, signIn, type Person } from './home.ts'
+import { enter, leave, makeHome, PASSWORD, signIn, toPart, unfold, type Person } from './home.ts'
 
 type Home = Awaited<ReturnType<typeof makeHome>>
 
@@ -431,8 +431,8 @@ test('a parent\'s own new password leaves the notifications of this phone on', a
   await home.sql(`update public.members set role = 'parent', gender = null where id = $1`, [noa.memberId])
   await noa.rpc('parent_unlock', { p_pin: '1234' })
   await page.goto('/?tab=parents')
-  await page.waitForTimeout(700)
-  await page.getByRole('article', { name: 'נועה' }).getByRole('button', { name: 'סיסמה חדשה' }).click()
+  await toPart(page, 'בית')
+  await (await unfold(page.getByRole('article', { name: 'נועה' }))).getByRole('button', { name: 'סיסמה חדשה' }).click()
   const reset = page.waitForResponse('**/functions/v1/account')
   await page.getByRole('dialog').getByLabel('סיסמה').fill('other-password-1')
   await page.getByRole('dialog').getByRole('button', { name: 'להחליף סיסמה' }).click()

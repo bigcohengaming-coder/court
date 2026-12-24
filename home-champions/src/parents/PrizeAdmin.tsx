@@ -1,9 +1,8 @@
 // The prizes on sale.
-import { useRef, useState } from 'preact/hooks'
-import { useListGuard } from '../guard'
-import { useRequests } from '../requests'
+import { useState } from 'preact/hooks'
 import type { Act, ActiveState, Prize, PrizeKind } from '../types'
-import { Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Section, Starters } from '../ui'
+import { Blank, Button, Coins, ConfirmDialog, Dialog, Field, Gems, IconPicker, Section } from '../ui'
+import { Entry } from './Entry'
 
 const ICONS = [
   '🎁', '🥤', '🍦', '🍨', '🍫', '🍬', '🍩', '🧁', '🍕', '🍣', '🍔', '🍟',
@@ -11,19 +10,7 @@ const ICONS = [
 ]
 const KINDS = [['personal', 'אישי'], ['family', 'משפחתי']] as const
 
-type Draft = Omit<Prize, 'id'>
-
-const EXAMPLES: Draft[] = ([
-  ['משקה ריבר', '🥤', 'personal', 30],
-  ['גלידה גולדה', '🍦', 'personal', 60],
-  ['יוגורט', '🍨', 'personal', 40],
-  ['ערב פיצה', '🍕', 'family', 150],
-  ['ערב סושי', '🍣', 'family', 250],
-  ['ערב סרט', '🎬', 'family', 80],
-  ['משחק קופסה', '🎲', 'family', 40]
-] as const).map(([name, icon, kind, price]) => ({ name, icon, kind, price }))
-
-const Price = ({ prize }: { prize: Draft }) =>
+const Price = ({ prize }: { prize: Prize }) =>
   prize.kind === 'family' ? <Gems amount={prize.price} /> : <Coins amount={prize.price} />
 
 function PrizeForm({ prize, act, onDone }: { prize: Prize | null; act: Act; onDone: () => void }) {
@@ -74,10 +61,10 @@ function PrizeForm({ prize, act, onDone }: { prize: Prize | null; act: Act; onDo
   )
 }
 
-export function PrizeAdmin({ state, act, locked, shape }: {
+export function PrizeAdmin({ state, act, locked, onList }: {
   state: ActiveState; act: Act; locked: boolean
-  /** Changes whenever something above or in this section moves. */
-  shape: string
+  /** Opens the ready-made list. */
+  onList: () => void
 }) {
   const { prizes } = state
   /** A prize's id, or 'new'. */
@@ -86,45 +73,40 @@ export function PrizeAdmin({ state, act, locked, shape }: {
   const prize = prizes.find(p => p.id === editing) ?? null
   const archive = prizes.find(p => p.id === archiving)
 
-  // Offered to a home that had none, and kept up while the examples are being added.
-  const offering = useRef(false)
-  if (!prizes.length) offering.current = true
-  const examples = offering.current ? EXAMPLES.filter(x => !prizes.some(p => p.name === x.name)) : []
-
-  const guard = useListGuard(shape, act, { replaces: true })
-  const requests = useRequests(state)
-  const add = (p: Draft) => {
-    requests.begin(p.name)
-    void requests.send(p.name, requestId => guard.act('save_prize', { p: { ...p, requestId } }))
-  }
-
   // A dialog also closes when the area locks; only a parent's own closing forgets it.
   const unlessLocked = (close: () => void) => () => { if (!locked) close() }
 
   return (
     <Section title="פרסים">
-      <div class="wide"><Button onClick={() => setEditing('new')}>פרס חדש</Button></div>
-      <div {...guard.props}>
-        <Starters items={examples.map(x => ({
-          name: x.name, icon: x.icon,
-          detail: `${x.kind === 'family' ? 'משפחתי' : 'אישי'} · ${x.price} ${x.kind === 'family' ? '💎' : '🪙'}`,
-          add: () => add(x)
-        }))} />
-      </div>
-      {prizes.map(p => (
-        <article key={p.id} class="card" aria-label={p.name}>
-          <div class="title-row">
-            <span class="icon" aria-hidden="true">{p.icon}</span>
-            <h3><bdi>{p.name}</bdi></h3>
-            <Price prize={p} />
+      {prizes.length > 0
+        ? <div class="actions add">
+          <Button onClick={() => setEditing('new')}>פרס חדש</Button>
+          <Button variant="plain" onClick={onList}>רשימה מוכנה</Button>
+        </div>
+        : <Blank icon="🎁" title="עוד אין פרסים">
+          <p>הכי מהר לסמן מרשימה מוכנה, עם מחירים שמתאימים למטלות.</p>
+          <div class="actions">
+            <Button onClick={onList}>רשימה מוכנה</Button>
+            <Button variant="plain" onClick={() => setEditing('new')}>פרס חדש</Button>
           </div>
-          <p class="quiet">{p.kind === 'family' ? 'פרס משפחתי' : 'פרס אישי'}</p>
-          <div class="actions compact">
-            <Button variant="plain" onClick={() => setEditing(p.id)}>עריכה</Button>
-            <Button variant="plain" onClick={() => setArchiving(p.id)}>להסיר</Button>
+        </Blank>}
+      {prizes.length > 0 && <p class="quiet">לוחצים על פרס כדי לערוך או להסיר.</p>}
+      {(['personal', 'family'] as const).map(kind => {
+        const list = prizes.filter(p => p.kind === kind)
+        return list.length > 0 && <div key={kind}>
+          <h3 class="entries-title">{kind === 'family' ? 'פרסים משפחתיים' : 'פרסים אישיים'}</h3>
+          <div class={`entries entries-${kind}`}>
+            {list.map(p => (
+              <Entry key={p.id} label={p.name} icon={p.icon} end={<Price prize={p} />}>
+                <div class="actions compact">
+                  <Button variant="plain" onClick={() => setEditing(p.id)}>עריכה</Button>
+                  <button type="button" class="link" onClick={() => setArchiving(p.id)}>להסיר</button>
+                </div>
+              </Entry>
+            ))}
           </div>
-        </article>
-      ))}
+        </div>
+      })}
 
       <Dialog open={(editing === 'new' || prize !== null) && !locked} title={editing === 'new' ? 'פרס חדש' : 'עריכת פרס'}
         onClose={unlessLocked(() => setEditing(null))}>

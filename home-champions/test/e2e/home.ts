@@ -1,6 +1,6 @@
 // Builds a home through the dev server, so that a test can start on any of its phones.
 import { randomUUID } from 'node:crypto'
-import type { APIRequestContext, Browser, BrowserContext, Page } from '@playwright/test'
+import { expect, type APIRequestContext, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 const api = () => process.env.HC_API_URL!
 const GIRLS = ['נועה', 'מיה', 'אביגיל-שושנה בת-ציון']
@@ -76,6 +76,20 @@ export async function phoneOf(browser: Browser, who: Person) {
   const context = await browser.newContext()
   await signIn(context, who)
   return context.newPage()
+}
+
+// ------------------------------------------------------------------------- the parents' area
+
+/** To one of the four parts: אישורים, מטלות, פרסים, בית. */
+export const toPart = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'חלקי האזור' }).getByRole('button', { name }).click()
+
+/** Opens a chore, a prize or a member in its list, for the buttons in it. */
+export async function unfold(entry: Locator) {
+  await expect(entry).toBeVisible()
+  const details = entry.locator('details')
+  if (await details.getAttribute('open') === null) await entry.locator('summary').click()
+  return entry
 }
 
 // ------------------------------------------------------------------------- the opening screens

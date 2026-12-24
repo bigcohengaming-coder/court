@@ -334,10 +334,8 @@ progress.gem::-moz-progress-bar { background: var(--gem); }
   font: 600 0.9rem/1.5rem var(--heading);
   text-align: center;
 }
-.lock { display: flex; justify-content: flex-end; margin-block-end: 8px; }
 .wide { margin-block-end: 12px; }
 .rows li > .button { flex: none; padding-inline: 12px; }
-.starters { margin-block-end: 12px; }
 .card > h3 { margin-block-end: 8px; }
 /* Short words, side by side even on the narrowest phone. */
 .actions.compact > .button { flex-basis: 5rem; }
@@ -652,6 +650,118 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .cheer-close { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); cursor: pointer; }
 .confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
+.area-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin-block-end: 8px; }
+.area-top h2 { margin: 0; }
+.area-top .button { padding: 4px 14px; }
+
+/* The parts of the parents' area: two rows of two where letters are large. */
+.parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.1rem, 1fr));
+  gap: 4px;
+  margin-block-end: 20px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+.parts button {
+  position: relative;
+  min-height: 48px;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: var(--radius-button);
+  background: none;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+.parts [aria-pressed='true'] { background: var(--hero); color: #fff; }
+.count {
+  position: absolute;
+  inset-block-start: -10px;
+  inset-inline-start: -4px;
+  min-width: 1.65em;
+  padding-inline: 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--card);
+  color: #fff;
+  font: 600 min(0.9rem, 4.5vw)/1.65 var(--heading);
+}
+
+/* What waits for a parent. */
+.approve-all { margin-block-end: 8px; padding: 16px; border: 2px solid var(--go); border-radius: var(--radius-card); background: #DDF2E7; }
+.approve-all p { margin: 0; }
+.approve-all .quiet { margin-block-start: 12px; }
+.approve-all .values { align-items: center; margin-block: 6px 12px; }
+.approve-all .button { width: 100%; min-height: 52px; font-size: 1.15rem; }
+.asks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--muted); font-size: 1rem; }
+.asks .values { flex-wrap: nowrap; gap: 5px; }
+.answers { display: flex; flex: 1 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.answers > .button { flex: 1 1 auto; padding-inline: 16px; }
+.answers > .button-plain { border-color: var(--go); color: var(--go); }
+.answers > .link { min-width: 44px; }
+.task > .answers { margin-block-start: 8px; }
+.all-clear { padding: 12px 16px; border-radius: var(--radius-card); background: #DDF2E7; font-weight: 600; }
+.first-steps li > .button { flex: 1; }
+.step-done { background: var(--go); color: #fff; }
+
+.week-did { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-size: 1rem; }
+.week li { flex-wrap: wrap; gap: 4px 12px; }
+.week .grow { flex: 1 1 7rem; }
+.wallet { display: flex; flex-direction: column; align-items: center; margin-inline-start: auto; line-height: 1.4; }
+
+/* Lists in which a line opens to what can be done with it. */
+.add { margin-block: 0 12px; }
+.entries { margin-block-end: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--card); }
+.entries:empty { display: none; }
+.entries-personal { --tint: var(--gold); }
+.entries-family { --tint: #E3ECFC; }
+.entries-title { margin-block: 16px 8px; }
+.entry + .entry { border-block-start: 1px solid var(--line); }
+.entry details { margin: 0; }
+.entry summary { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; padding-inline-end: 34px; font-weight: 400; list-style: none; }
+.entry summary::-webkit-details-marker { display: none; }
+.entry summary:focus-visible { outline-offset: -3px; border-radius: var(--radius-card); }
+/* Said for screen readers only, where the first steps have a title of their own. */
+.untitled > h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.entry .task-icon { background: var(--tint, #E8F0ED); width: 2.75rem; height: 2.75rem; border-radius: 12px; font-size: 1.5rem; }
+/* Large letters get a line of their own, under the picture. */
+.entry-text { flex: 1 1 6.25rem; min-width: 0; }
+.entry-text h3 { font-size: 1.05rem; }
+.entry-about { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--muted); font-size: 0.95rem; line-height: 1.35; }
+.entry-end { margin-inline-start: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.entry-end .amount { padding-inline: 8px; font-size: 0.95rem; line-height: 1.4; }
+.chevron { position: absolute; inset-block-start: calc(50% - 5px); inset-inline-end: 14px; width: 9px; height: 9px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s; }
+[open] > summary > .chevron { transform: translateY(2px) rotate(-135deg); }
+.entry-do { padding: 2px 12px 12px; }
+.entry-do > :last-child { margin-block-end: 0; }
+.entry-do .compact > .button, .entry-do .compact > .link { flex: 1 1 auto; }
+.entry-do .link { color: var(--danger); }
+.invite { margin-block-end: 24px; }
+.invite > .button { width: 100%; }
+.invite:focus { outline: none; }
+
+/* A ready-made list. */
+.ticks { margin-block-end: 16px; }
+.ticks legend { font: 600 1.15rem/1.3 var(--heading); }
+.tick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 52px; padding: 6px 4px; border-block-end: 1px solid var(--line); cursor: pointer; }
+.tick input { flex: none; width: 1.5rem; height: 1.5rem; min-height: 0; margin: 0; accent-color: var(--go); }
+.tick .icon { font-size: 1.5rem; }
+.tick-text { flex: 1 1 7rem; min-width: 0; line-height: 1.3; }
+.tick-text strong { font-weight: 500; }
+.tick small { display: block; color: var(--muted); font-size: 0.95rem; }
+.tick .values { gap: 4px; }
+.tick .amount { padding-inline: 8px; font-size: 0.95rem; }
+.tick .has { color: var(--go); font-weight: 600; }
+.dialog > form { container-type: inline-size; }
+.dialog-foot { inset-block-end: -20px; margin-block-end: -20px; padding-block: 4px 12px; border-block-start: 1px solid var(--line); background: var(--card); }
+
+/* Large letters need the room more than the button needs to be in sight. */
+@container (min-width: 14rem) { .dialog-foot { position: sticky; } }
+
 @media (max-width: 340px) {
   .task-icon { width: 2.6rem; height: 2.6rem; font-size: 1.5rem; }
   .task-text > .values { gap: 3px; }
@@ -676,6 +786,7 @@ progress::-moz-progress-bar { border-radius: 999px; }
 
 @media (max-width: 420px) {
   .dialog { width: calc(100% - 16px); max-width: none; padding: 16px; }
+  .dialog-foot { inset-block-end: -16px; margin-block-end: -16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
