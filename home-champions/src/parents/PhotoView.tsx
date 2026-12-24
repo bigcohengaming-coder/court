@@ -55,11 +55,14 @@ function Photo({ task, who, act, onApprove, onReject, onClose }: Props & { task:
   )
 }
 
-/** Open while there is a task: once it is answered, here or elsewhere, the photo is gone. */
+/**
+ * Open while there is a task: once it is answered, here or elsewhere, the photo is gone. One that was
+ * finished again since then has another photo, which is loaded in its place.
+ */
 export function PhotoView({ task, ...rest }: Props & { task: Task | undefined }) {
   return (
     <Dialog open={task !== undefined} title="התמונה" onClose={rest.onClose}>
-      {task && <Photo key={task.id} task={task} {...rest} />}
+      {task && <Photo key={`${task.id} ${task.submittedAt}`} task={task} {...rest} />}
     </Dialog>
   )
 }

@@ -181,6 +181,22 @@ test('everybody sees that there is one', async () => {
 
 // ------------------------------------------------------------------------- deleting
 
+test('an approval that says what it saw does not take another photo for it', async () => {
+  const { owner, kids: [a] } = await makeHome(db, ['נועה'])
+  const id = await photographed(owner, a)
+  const seen = (await taskIn(owner, id)).submittedAt
+  await owner.rpc('reject_task', { p_task_id: id, p_note: null })
+  await send(a, id, jpeg(99))
+  await expect(owner.rpc('approve_task', { p_task_id: id, p_submitted_at: seen })).rejects.toThrow('BAD_STATE')
+  expect(await row(id)).toMatchObject({ status: 'submitted' })
+  expect(await see(owner, id)).toBe(jpeg(99))
+  await owner.rpc('approve_task', { p_task_id: id, p_submitted_at: (await taskIn(owner, id)).submittedAt })
+  expect(await row(id)).toMatchObject({ status: 'done' })
+  // Only those who are let in may call it, as before.
+  expect(await db.sql(`select has_function_privilege('anon', p.oid, 'execute') anon, has_function_privilege('authenticated', p.oid, 'execute') known
+    from pg_proc p where p.proname = 'approve_task'`)).toEqual([{ anon: false, known: true }])
+})
+
 describe('the photo is deleted', () => {
   type Home = Awaited<ReturnType<typeof makeHome>>
   const ways: [string, (h: Home, id: string) => Promise<unknown>, string | null][] = [
@@ -365,7 +381,8 @@ test('013 goes over a database that is in use since 012, and changes nothing tha
   // Not one row was even written again.
   expect(await all()).toEqual(before.tables)
   expect(await db.sql('select distinct needs_photo from public.chores')).toEqual([{ needs_photo: false }])
-  const now = await functions()
+  // One has an argument more, which nobody has to give.
+  const now = (await functions()).map(f => ({ ...f, name: f.name.replace('approve_task(uuid,timestamp with time zone)', 'approve_task(uuid)') }))
   expect(now).toEqual(expect.arrayContaining(before.functions))
   const fresh = now.filter(f => !before.functions.some(g => g.name === f.name))
   expect(fresh.map(f => f.name)).toEqual(['get_photo(uuid)', 'submit_with_photo(uuid,text)'])

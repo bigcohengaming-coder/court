@@ -171,6 +171,8 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
   cursor: pointer;
 }
 
+[aria-disabled='true'].link { cursor: default; opacity: 0.6; }
+
 /* Google's button, by its branding rules: its colors, a logo of 20px and these spaces. */
 .google {
   display: flex;

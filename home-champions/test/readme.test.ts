@@ -73,7 +73,8 @@ test('the guide says how Google is set up, and that every migration is run', () 
 
 test('the guide says what happens to the photos', () => {
   const photos = readme.slice(readme.indexOf('### תמונה של מטלה שהסתיימה')).split('\n## ')[0]
-  for (const said of ['רק הורים', '14 יום', 'מיקום', 'לא נכנסת לגיבוי', 'לא אנשים']) expect(photos).toContain(said)
+  for (const said of ['רק הורים', '14 יום', 'מיקום', 'לא נכנסת לגיבוי', 'לא אנשים',
+    'בחלק מהטלפונים המצלמה עצמה שומרת עותק בגלריה']) expect(photos).toContain(said)
 })
 
 test('the guide says to back up before an update, and how a phone gets the new version', () => {

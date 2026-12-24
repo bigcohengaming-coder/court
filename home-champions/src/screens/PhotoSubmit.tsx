@@ -13,11 +13,13 @@ import { Button, Dialog } from '../ui'
  */
 export function useCamera(onPhoto: (file: File) => void) {
   const ref = useRef<HTMLInputElement>(null)
-  const closed = () => ref.current!.removeAttribute('data-open')
+  const closed = () => ref.current?.removeAttribute('data-open')
   return {
     open() {
       const input = ref.current!
       input.setAttribute('data-open', '')
+      // Safari before 16.4 does not say that the camera was closed. A tap in the page does.
+      for (const type of ['pointerdown', 'keydown']) addEventListener(type, closed, { once: true, capture: true })
       input.click()
     },
     input: <input ref={ref} type="file" accept="image/*" capture="environment" hidden onCancel={closed} onChange={e => {
@@ -30,61 +32,56 @@ export function useCamera(onPhoto: (file: File) => void) {
   }
 }
 
-function Photo({ task, file, act, onPhoto, onClose }: { task: Task; file: File; act: Act; onPhoto: (file: File) => void; onClose: () => void }) {
+/** Open while there is a task: once that has moved on, the photo is gone with it. */
+export function PhotoSubmit({ task, file, sending, act, onSent, onPhoto, onClose }: {
+  task: Task | undefined; file: File | undefined; sending: boolean; act: Act
+  onSent: (file: File, how: 'sending' | 'ok' | 'failed') => void
+  /** Another one, in place of this. */
+  onPhoto: (file: File) => void
+  onClose: () => void
+}) {
   /** Null while it is being made. */
   const [photo, setPhoto] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   const camera = useCamera(onPhoto)
   useEffect(() => {
     let current = true
     setPhoto(null)
     setError(null)
-    shrink(file).then(p => { if (current) setPhoto(p) }, e => { if (current) setError(codeOf(e)) })
+    if (file) shrink(file).then(p => { if (current) setPhoto(p) }, e => { if (current) setError(codeOf(e)) })
     return () => { current = false }
   }, [file])
+  // Whichever file is shown when the answer comes.
+  const shown = useRef(file)
+  shown.current = file
 
   const send = async () => {
-    if (busy || !photo) return
-    setBusy(true)
+    if (sending || !photo) return
     setError(null)
-    // That the task has moved on is said by a toast, which outlives this.
-    const movedOn = (code: string) => code === 'BAD_STATE' || code === 'NOT_ALLOWED'
-    const r = await act('submit_with_photo', { p_task_id: task.id, p_photo: photo }, { quiet: code => !movedOn(code) })
-    setBusy(false)
-    if (r.ok) onClose()
-    else if (!movedOn(r.code)) setError(r.code)
+    onSent(file!, 'sending')
+    // Said here, or by the board if the task has moved on.
+    const r = await act('submit_with_photo', { p_task_id: task!.id, p_photo: photo }, { quiet: true })
+    if (!r.ok && shown.current === file) setError(r.code)
+    onSent(file!, r.ok ? 'ok' : 'failed')
   }
   const unreadable = error !== null && !photo
 
   return (
-    <>
-      <p><bdi>{task.name}</bdi></p>
-      {!unreadable && (photo
-        ? <img class="photo photo-send" src={shownAs(photo)} alt="התמונה שצילמת" />
-        : <p class="photo photo-send photo-wait" role="status">רק רגע...</p>)}
-      {error && <p class="error" role="alert">{messageFor(error)}</p>}
-      <p class="photo-about"><strong>רק ההורים רואים, והתמונה נמחקת אחרי האישור.</strong> כדאי לצלם את המטלה, לא אנשים.</p>
-      <div class="actions">
-        {!unreadable && <Button aria-disabled={busy || !photo} onClick={() => { void send() }}>{busy ? 'רק רגע...' : 'לשלוח'}</Button>}
-        <Button variant={unreadable ? 'go' : 'plain'} aria-disabled={busy} onClick={() => { if (!busy) camera.open() }}>לצלם שוב</Button>
-      </div>
-      <button type="button" class="link photo-back" onClick={onClose}>חזרה</button>
-      {camera.input}
-    </>
-  )
-}
-
-/** Open while there is a task: once that has moved on, the photo is gone with it. */
-export function PhotoSubmit({ task, file, ...rest }: {
-  task: Task | undefined; file: File | undefined; act: Act
-  /** Another one, in place of this. */
-  onPhoto: (file: File) => void
-  onClose: () => void
-}) {
-  return (
-    <Dialog open={task !== undefined} title="לשלוח את התמונה?" onClose={rest.onClose}>
-      {task && file && <Photo task={task} file={file} {...rest} />}
+    <Dialog open={task !== undefined} title={unreadable ? 'לא הצלחנו לקרוא את התמונה' : 'לשלוח את התמונה?'} stay={sending} onClose={onClose}>
+      {task && <>
+        <p><bdi>{task.name}</bdi></p>
+        {!unreadable && (photo
+          ? <img class="photo photo-send" src={shownAs(photo)} alt="התמונה שצילמת" />
+          : <p class="photo photo-send photo-wait" role="status">רק רגע...</p>)}
+        {error && <p class="error" role="alert">{messageFor(error)}</p>}
+        <p class="photo-about"><strong>רק ההורים רואים, והתמונה נמחקת אחרי האישור.</strong> כדאי לצלם את המטלה, לא אנשים.</p>
+        <div class="actions">
+          {!unreadable && <Button aria-disabled={sending || !photo} onClick={() => { void send() }}>{sending ? 'רק רגע...' : 'לשלוח'}</Button>}
+          <Button variant={unreadable ? 'go' : 'plain'} aria-disabled={sending} onClick={() => { if (!sending) camera.open() }}>לצלם שוב</Button>
+        </div>
+        <button type="button" class="link photo-back" aria-disabled={sending} onClick={() => { if (!sending) onClose() }}>חזרה</button>
+        {camera.input}
+      </>}
     </Dialog>
   )
 }

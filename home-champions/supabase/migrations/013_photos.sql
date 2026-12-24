@@ -1,6 +1,6 @@
 -- Finishing a chore with a photo, which a parent sees before approving.
 --
--- Only adds. No row changes, and the functions there were take and do what they did, so the site
+-- No row changes, and the functions there were take and do what they did, so the site
 -- from before goes on working.
 --
 -- These are photos of children at home. One is kept only while its task waits for an answer, comes
@@ -146,7 +146,23 @@ begin
     where t.id = p_task_id and t.household_id = m.household_id and t.status = 'submitted');
 end $$;
 
-select app.expose(f) from unnest(array['submit_with_photo', 'get_photo']) f;
+-- As in 012, plus `p_submitted_at`: which finishing of the task the parent saw. One that was sent back
+-- and finished again since then has another photo, and is not approved for the first.
+drop function public.approve_task(uuid);
+create function public.approve_task(p_task_id uuid, p_submitted_at timestamptz default null) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  m public.members := app.require_parent();
+  t public.tasks := app.lock_task(m.household_id, p_task_id);
+begin
+  if t.status <> 'submitted' or t.submitted_at <> p_submitted_at then
+    raise exception 'BAD_STATE';
+  end if;
+  perform app.approve(t);
+  perform app.touch(m.household_id);
+end $$;
+
+select app.expose(f) from unnest(array['submit_with_photo', 'get_photo', 'approve_task']) f;
 
 ---------------------------------------------------------------------------- asking for one
 

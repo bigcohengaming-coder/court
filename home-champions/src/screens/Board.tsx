@@ -76,7 +76,7 @@ function MyTask({ task, balance, act, onBuyout, onCamera }: {
   )
 }
 
-export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go }) {
+export function Board({ state, act, go, say }: { state: ActiveState; act: Act; go: Go; say: (text: string) => void }) {
   const { me, members, tasks, balances } = state
   const child = me.role === 'child'
   const balance = balances.personal[me.id] ?? 0
@@ -106,11 +106,21 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
 
   // The task that the camera was opened for, and then the photo of it.
   const aim = useRef<string | null>(null)
-  const [shot, setShot] = useState<{ task: string; file: File } | null>(null)
+  const [shot, setShot] = useState<{ task: string; file: File; sending?: boolean } | null>(null)
   const camera = useCamera(file => { if (aim.current) setShot({ task: aim.current, file }) })
   const pictured = mine.find(t => t.id === shot?.task && t.status === 'claimed')
-  // It may have moved on while the camera was open. The photo must not wait for its return.
-  useEffect(() => { if (shot && !pictured) setShot(null) }, [shot, pictured])
+  // It may have moved on, also while the camera was open. The photo must not wait for its return.
+  // While it is being sent that is most likely why, and the answer is on its way.
+  useEffect(() => {
+    if (!shot || pictured || shot.sending) return
+    setShot(null)
+    const now = mine.find(t => t.id === shot.task)
+    say(now?.hasPhoto ? 'התמונה כבר נשלחה'
+      : now ? 'המטלה כבר לא מחכה לתמונה.' : 'המטלה כבר לא אצלך, אז התמונה לא נחוצה.')
+  }, [shot, pictured])
+  /** Of that photo only: another may have taken its place. */
+  const sent = (file: File, how: 'sending' | 'ok' | 'failed') => setShot(s =>
+    s?.file !== file ? s : how === 'ok' ? null : { ...s, sending: how === 'sending' })
 
   return (
     <>
@@ -182,7 +192,9 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
       <Account username={state.username} me={state.me} />
 
       {camera.input}
-      <PhotoSubmit task={pictured} file={shot?.file} act={act} onClose={() => setShot(null)}
+      <PhotoSubmit task={pictured} file={shot?.file} act={act} sending={!!shot?.sending} onSent={sent}
+        // Closed by the task itself, it is left to the effect above.
+        onClose={() => { if (pictured) setShot(null) }}
         onPhoto={file => setShot({ task: pictured!.id, file })} />
 
       <ConfirmDialog open={buyout !== undefined} title="שההורה יעשה את זה?" confirm="לבקש מההורים"

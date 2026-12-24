@@ -68,19 +68,30 @@ export const CurrentToast = createContext<ToastMessage>(null)
 const ToastRegion = ({ toast }: { toast: ToastMessage }) =>
   <div role="status" class="toasts">{toast && <p class="toast">{toast.text}</p>}</div>
 
-type DialogProps = { open: boolean; title: string; onClose: () => void; children: ComponentChildren }
+type DialogProps = {
+  open: boolean; title: string; onClose: () => void; children: ComponentChildren
+  /** While true, the person cannot close it. */
+  stay?: boolean
+}
 
-export function Dialog({ open, title, onClose, children }: DialogProps) {
+export function Dialog({ open, title, onClose, stay = false, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const heading = useId()
   const toast = useContext(CurrentToast)
   useEffect(() => {
     const d = ref.current!
-    if (open && !d.open) d.showModal()
+    if (open && !d.open) {
+      d.showModal()
+      // It scrolls to the first button, which with large letters can be past what it is about.
+      d.scrollTop = 0
+    }
     if (!open && d.open) d.close()
   }, [open])
   return (
-    <dialog ref={ref} class="dialog" aria-labelledby={heading} onClose={onClose}>
+    <dialog ref={ref} class="dialog" aria-labelledby={heading}
+      onCancel={e => { if (stay && e.target === ref.current) e.preventDefault() }}
+      // A browser that is asked twice closes it all the same.
+      onClose={() => { if (stay && open) ref.current!.showModal(); else onClose() }}>
       <h2 id={heading}>{title}</h2>
       {children}
       {/* A modal dialog covers the page's toast and makes it inert, so it needs its own. */}

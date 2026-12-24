@@ -30,6 +30,11 @@ async function taken(home: Home, name = 'קיפול כביסה', over: { needsPh
 const statusOf = async (home: Home, id: string) => (await home.sql('select status from public.tasks where id = $1', [id]))[0].status
 const photos = (home: Home) => home.sql<{ task_id: string }>('select task_id from public.task_photos')
 
+/** Pictures for a person to look at, when asked for. */
+const shot = async (page: Page, name: string) => {
+  if (process.env.HC_SHOTS) await page.screenshot({ path: `${process.env.HC_SHOTS}/${name}.png`, animations: 'disabled' })
+}
+
 // ------------------------------------------------------------------------- photos to send
 
 /** A JPEG as a phone makes one: the left half red and the right half blue, or noise, which hardly shrinks. */
@@ -257,16 +262,19 @@ test('a chore that needs a photo has one main button, the camera, from the momen
   await expect(other).toContainText('מחכה לאישור הורה')
 })
 
-test('a file that is no photo is said to be one, and another can be taken', async ({ page, request }) => {
+test('a file that is no photo is said to be one, and another can be taken', async ({ page, request }, { project }) => {
   const home = await makeHome(request)
   await taken(home)
   await open(page, home.kids[0])
   await shoot(page, cameraButton(card(page, 'קיפול כביסה')), Buffer.from('not a photo'))
   await expect(dialog(page).getByRole('alert')).toHaveText('לא הצלחנו לקרוא את התמונה. נסו לצלם שוב.')
+  await expect(dialog(page).getByRole('heading')).toHaveText('לא הצלחנו לקרוא את התמונה')
+  await shot(page, `unreadable-${project.name}`)
   await expect(sendButton(page)).toHaveCount(0)
   await shoot(page, dialog(page).getByRole('button', { name: 'לצלם שוב' }))
   await expect(picture(page)).toBeVisible()
   await expect(dialog(page).getByRole('alert')).toHaveCount(0)
+  await expect(dialog(page).getByRole('heading')).toHaveText('לשלוח את התמונה?')
   await sendButton(page).click()
   await expect(dialog(page)).toBeHidden()
 })
@@ -285,6 +293,65 @@ test('with no connection the photo stays, to be sent again', async ({ page, requ
   await sendButton(page).click()
   await expect(dialog(page)).toBeHidden()
   expect(await photos(home)).toEqual([{ task_id: id }])
+})
+
+test('the photo cannot be left while it is being sent, so that a failure is seen', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const id = await taken(home)
+  await open(page, home.kids[0])
+  await shoot(page, cameraButton(card(page, 'קיפול כביסה')))
+  await expect(sendButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+  let fail = () => {}
+  const failing = new Promise<void>(resolve => { fail = resolve })
+  await page.route('**/rpc/submit_with_photo', async r => { await failing; await r.abort('internetdisconnected') }, { times: 1 })
+  await sendButton(page).click()
+  const back = dialog(page).getByRole('button', { name: 'חזרה' })
+  await expect(back).toHaveAttribute('aria-disabled', 'true')
+  await back.click({ force: true })
+  // A browser lets the second one through, whatever the page says.
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  await expect(picture(page)).toBeVisible()
+  fail()
+  await expect(dialog(page).getByRole('alert')).toContainText('אין חיבור לאינטרנט')
+  expect(await statusOf(home, id)).toBe('claimed')
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+  await expect(page.locator('img[src^="data:"]')).toHaveCount(0)
+})
+
+test('a photo that is sent again, after all answers were lost, is said to be in', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const id = await taken(home)
+  await open(page, home.kids[0])
+  await shoot(page, cameraButton(card(page, 'קיפול כביסה')))
+  await expect(sendButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+  let sent = 0
+  await page.route('**/rpc/get_state', r => sent > 1 ? r.continue() : r.abort('internetdisconnected'))
+  await page.route('**/rpc/submit_with_photo', async r => {
+    const response = await r.fetch()
+    if (++sent > 1) return r.fulfill({ response })
+    await r.abort('internetdisconnected')
+  })
+  await sendButton(page).click()
+  await expect(dialog(page).getByRole('alert')).toContainText('אין חיבור לאינטרנט')
+  await sendButton(page).click()
+  await expect(dialog(page)).toBeHidden()
+  await expect(page.getByText('התמונה כבר נשלחה').first()).toBeVisible()
+  await expect(page.getByText('זה כבר השתנה').first()).toBeHidden()
+  await expect(card(page, 'קיפול כביסה')).toContainText('מחכה לאישור הורה')
+  expect(await photos(home)).toEqual([{ task_id: id }])
+})
+
+test('a camera that was closed without a word is forgotten with the next tap', async ({ page, request }) => {
+  const home = await makeHome(request)
+  await taken(home)
+  await open(page, home.kids[0])
+  // As in Safari before 16.4, which has no cancel event.
+  await Promise.all([page.waitForEvent('filechooser'), cameraButton(card(page, 'קיפול כביסה')).click()])
+  await expect(page.locator('[data-open]')).toHaveCount(1)
+  await page.getByRole('heading', { name: 'פנויות בלוח' }).click()
+  await expect(page.locator('[data-open]')).toHaveCount(0)
 })
 
 test('a lost answer closes the photo once the task is known to be waiting, and a double tap sends it once', async ({ page, request }) => {
@@ -318,6 +385,8 @@ test('the photo closes, and is dropped, when a parent takes the task back meanwh
   await expect(picture(page)).toBeVisible()
   await home.owner.rpc('return_task', { p_task_id: id })
   await expect(dialog(page)).toBeHidden()
+  const why = page.getByText('המטלה כבר לא אצלך, אז התמונה לא נחוצה.').first()
+  await expect(why).toBeVisible()
   await expect(page.locator('img[src^="data:"]')).toHaveCount(0)
   // Taken again, it starts from nothing.
   await home.kids[0].rpc('claim_task', { p_task_id: id })
@@ -326,11 +395,13 @@ test('the photo closes, and is dropped, when a parent takes the task back meanwh
   await expect(dialog(page)).toBeHidden()
 
   // The same while the camera is open.
+  await expect(why).toBeHidden({ timeout: 8000 })
   const buffer = await draw(page, 400, 300)
   const [camera] = await Promise.all([page.waitForEvent('filechooser'), cameraButton(it).click()])
   await home.owner.rpc('return_task', { p_task_id: id })
   await expect(cameraButton(it)).toHaveCount(0)
   await camera.setFiles({ name: 'a.jpg', mimeType: 'image/jpeg', buffer })
+  await expect(why).toBeVisible()
   await settle(page)
   await expect(dialog(page)).toBeHidden()
   await home.kids[0].rpc('claim_task', { p_task_id: id })
@@ -412,6 +483,50 @@ test('approve all says how many have a photo', async ({ page, request }) => {
   await expect(box).toContainText('2 מהן עם תמונה')
   await home.owner.rpc('approve_tasks', { p_task_ids: (await home.sql(`select id from public.tasks where name in ('א', 'ב')`)).map(t => t.id) })
   await expect(box).toContainText('כולן עם תמונה')
+})
+
+test('a photo that was replaced while the phone slept is not approved for the old one', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [kid] = home.kids
+  const id = await pictured(page, home)
+  const second = (await draw(page, 300, 300)).toString('base64')
+  await open(page, home.owner, 'parents')
+  await look(page, 'קיפול כביסה').click()
+  await expect(picture(page)).toBeVisible()
+  await settle(page)
+  const size = () => picture(page).evaluate((e: HTMLImageElement) => e.naturalWidth)
+  await deaf(page)
+  await home.owner.rpc('reject_task', { p_task_id: id, p_note: '' })
+  await kid.rpc('submit_with_photo', { p_task_id: id, p_photo: second })
+  // The phone does not know yet.
+  expect(await size()).toBe(400)
+  await dialog(page).getByRole('button', { name: 'לאשר' }).click()
+  await expect(page.getByText('זה כבר השתנה').first()).toBeVisible()
+  expect(await statusOf(home, id)).toBe('submitted')
+  // Now it does, and in one step.
+  await page.unroute('**/rpc/get_state')
+  await refresh(page)
+  await expect.poll(async () => await picture(page).count() ? size() : 0).toBe(300)
+  await settle(page)
+  await dialog(page).getByRole('button', { name: 'לאשר' }).click()
+  await expect(dialog(page)).toBeHidden()
+  expect(await statusOf(home, id)).toBe('done')
+})
+
+test('a photo that was asked for and waited too long is said to be gone', async ({ page, request }, { project }) => {
+  const home = await makeHome(request)
+  const ids = []
+  for (const name of ['ישנה', 'חדשה']) {
+    ids.push(await taken(home, name))
+    await home.kids[0].rpc('submit_task', { p_task_id: ids.at(-1) })
+  }
+  await home.sql('update public.chores set needs_photo = true')
+  await home.sql(`update public.tasks set submitted_at = now() - interval '14 days 1 hour' where id = $1`, [ids[0]])
+  await open(page, home.owner, 'parents')
+  await expect(card(page, 'ישנה')).toContainText('התמונה כבר נמחקה')
+  await shot(page, `gone-${project.name}`)
+  // Finished before the photo was asked for: there never was one.
+  await expect(card(page, 'חדשה')).not.toContainText('נמחקה')
 })
 
 test('the photo closes when another parent answers', async ({ page, request }) => {
@@ -522,11 +637,6 @@ test('a state that was kept before there were photos opens', async ({ page, requ
   expect(errors).toEqual([])
 })
 
-/** Pictures for a person to look at, when asked for. */
-const shot = async (page: Page, name: string) => {
-  if (process.env.HC_SHOTS) await page.screenshot({ path: `${process.env.HC_SHOTS}/${name}.png`, animations: 'disabled' })
-}
-
 test('nothing sticks out or is too small, also with letters twice as large', async ({ page, request }, { project }) => {
   test.setTimeout(120_000)
   const home = await makeHome(request, ['אביגיל-שושנה בת-ציון', 'איתי'])
@@ -572,6 +682,7 @@ test('nothing sticks out or is too small, also with letters twice as large', asy
         await shot(page, name('board'))
         await shoot(page, cameraButton(card(page, long)), pretty)
         await expect(picture(page)).toBeVisible()
+        await expect.poll(() => dialog(page).evaluate(e => e.scrollTop), name('send')).toBe(0)
         await check(name('send'))
         await shot(page, name('send'))
       } else {
@@ -582,6 +693,7 @@ test('nothing sticks out or is too small, also with letters twice as large', asy
         await look(page, long).click()
         await expect(picture(page)).toBeVisible()
         await settle(page)
+        expect(await dialog(page).evaluate(e => e.scrollTop), name('look')).toBe(0)
         await check(name('look'))
         await shot(page, name('look'))
         await dialog(page).getByRole('button', { name: 'חזרה' }).click()

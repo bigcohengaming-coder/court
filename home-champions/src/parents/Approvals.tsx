@@ -60,6 +60,8 @@ function SameName() {
 /** What the server takes in one call. */
 const AT_ONCE = 50
 const LOCKED = 'PARENT_LOCKED'
+/** How long the server keeps a photo that nobody answers (migration 013). */
+const PHOTO_KEPT = 14 * 86400_000
 
 /** All that were on the screen when "approve all" was pressed, and how it ended. */
 type Batch = { ids: string[]; coins: number; gems: number; approved: number; code?: string; seen?: boolean }
@@ -115,10 +117,13 @@ export function Approvals({ state, act, locked, shown, steps }: {
   const close = proposals.find(p => p.id === closing)
   const fresh = approved.find(t => t.id === justApproved)
 
+  // One that was finished before the photo was asked for never had any.
+  const photoGone = (t: Task) => !!t.needsPhoto && !t.hasPhoto && Date.now() - Date.parse(t.submittedAt!) > PHOTO_KEPT
+
   // All that can move a button here: what waits, a warning that appears, and the bar.
   const guard = useListGuard(JSON.stringify([
     [...joins, ...submitted, ...asked, ...ours, ...prizes].map(x => x.id),
-    submitted.map(t => !!t.hasPhoto),
+    submitted.map(t => [t.submittedAt, !!t.hasPhoto, photoGone(t)]),
     asked.map(t => (balances.personal[t.assigneeId!] ?? 0) < t.buyoutPrice),
     joins.map(m => namesakes(members, m).map(x => [x.id, x.status])),
     proposals.map(p => p.id), approved.length > 0, fresh?.id, batch !== null, lacks(state), locked, shown
@@ -126,7 +131,7 @@ export function Approvals({ state, act, locked, shown, steps }: {
 
   const approve = async (t: Task) => {
     setBatch(null)
-    if ((await guard.act('approve_task', { p_task_id: t.id })).ok) {
+    if ((await guard.act('approve_task', { p_task_id: t.id, p_submitted_at: t.submittedAt })).ok) {
       setLooking(null)
       setJustApproved(t.id)
     }
@@ -199,7 +204,8 @@ export function Approvals({ state, act, locked, shown, steps }: {
       </>}
       {submitted.map(t => (
         <Item key={t.id} label={t.name} icon={t.icon} category={t.category} title={<bdi>{t.name}</bdi>}
-          who={<>{who(t.assigneeId)} <span class="values"><Coins amount={t.personalValue} /> <Gems amount={t.groupValue} /></span></>}
+          who={<>{who(t.assigneeId)} <span class="values"><Coins amount={t.personalValue} /> <Gems amount={t.groupValue} /></span>
+            {photoGone(t) && <span>התמונה כבר נמחקה</span>}</>}
           beside={<>
             {t.hasPhoto && <Button variant="plain" onClick={() => setLooking(t.id)}><span aria-hidden="true">📷</span> לראות<span class="sr-only"> את התמונה</span></Button>}
             <Button variant={main} onClick={() => { void approve(t) }}>לאשר</Button>

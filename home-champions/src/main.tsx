@@ -23,7 +23,8 @@ import { bring, Button, CurrentToast, EmptyState, Toast } from './ui'
 import { keepUpToDate } from './update'
 
 // The ids are what notification links put in ?tab= (supabase/functions/send-push/payload.ts).
-type Screen = (props: { state: ActiveState; act: Act; go: Go }) => ComponentChildren
+type Say = (text: string) => void
+type Screen = (props: { state: ActiveState; act: Act; go: Go; say: Say }) => ComponentChildren
 const TABS: { id: string; label: string; icon: string; Screen: Screen }[] = [
   { id: 'board', label: 'לוח', icon: '📋', Screen: Board },
   { id: 'prizes', label: 'היכל הפרסים', icon: '🎁', Screen: Prizes },
@@ -58,7 +59,7 @@ function useTab() {
   return [tab, go] as const
 }
 
-function Tabs({ state, loaded, act }: { state: ActiveState; loaded: number; act: Act }) {
+function Tabs({ state, loaded, act, say }: { state: ActiveState; loaded: number; act: Act; say: Say }) {
   const [tab, go] = useTab()
   const tabs = TABS.filter(t => t.id !== 'parents' || state.me.role === 'parent')
   const current = tabs.find(t => t.id === tab) ?? tabs[0]
@@ -67,7 +68,7 @@ function Tabs({ state, loaded, act }: { state: ActiveState; loaded: number; act:
   useEffect(() => rememberBought(state), [state])
   return (
     <>
-      <main><current.Screen state={state} act={act} go={go} /></main>
+      <main><current.Screen state={state} act={act} go={go} say={say} /></main>
       <nav class="tabs" aria-label="ניווט ראשי">
         {tabs.map(t => (
           <a key={t.id} href={`?tab=${t.id}`} aria-current={t === current ? 'page' : undefined}
@@ -86,7 +87,7 @@ function Tabs({ state, loaded, act }: { state: ActiveState; loaded: number; act:
 }
 
 function Home() {
-  const { state, loaded, stale, error, toast, refresh, act, dismissToast } = useAppState()
+  const { state, loaded, stale, error, toast, refresh, act, say, dismissToast } = useAppState()
   // Signing in forgets the state for a moment. The welcome screen stays up meanwhile,
   // so that a form keeps what was typed in it.
   const outside = useRef<OutsideState | null>(null)
@@ -111,7 +112,7 @@ function Home() {
         : isActive(shown)
           ? shown.me.isOwner && newHome.pending()
             ? <main><NewHome code={shown.household.joinCode!} onDone={() => { newHome.done(); setCodeSeen(true) }} /></main>
-            : <Tabs state={shown} loaded={loaded} act={act} />
+            : <Tabs state={shown} loaded={loaded} act={act} say={say} />
           : <main><Welcome state={shown} stale={stale} refresh={refresh} onExisting={setExisting} /></main>
         : <main>
             {error

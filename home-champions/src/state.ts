@@ -117,6 +117,8 @@ export function createStore({ call, load, user, cache }: Deps) {
     },
     refresh,
     act,
+    /** Tells the person something, for a moment. */
+    say: toast,
     reset,
     userChanged,
     markStale: () => set({ stale: true, error: 'OFFLINE' }),
@@ -210,5 +212,5 @@ export function useAppState() {
     if (syncKey) return api.onChanged(syncKey, () => { void store.refresh() })
   }, [store, syncKey])
 
-  return { ...snapshot, refresh: store.refresh, act: store.act, dismissToast: store.dismissToast }
+  return { ...snapshot, refresh: store.refresh, act: store.act, say: store.say, dismissToast: store.dismissToast }
 }
