@@ -46,7 +46,8 @@ export function AvatarPicker({ state: { me, members }, act }: { state: ActiveSta
     <>
       <button type="button" class="avatar-button" onClick={() => setOpen(true)}>
         <Avatar members={members} id={me.id} size="big" />
-        <span>{mine ? 'להחליף תמונה' : 'לבחור תמונה'}</span>
+        <span class="avatar-pen" aria-hidden="true" />
+        <span class="sr-only">{mine ? 'להחליף תמונה' : 'לבחור תמונה'}</span>
       </button>
       <Dialog open={open} title="איזו תמונה תייצג אותך?" onClose={() => setOpen(false)}>
         <div class="faces" aria-busy={busy}>

@@ -415,26 +415,33 @@ legend { font-weight: 600; margin-block-end: 4px; padding: 0; }
 .hero-who { flex: 1 1 9.5rem; min-width: 0; }
 .hero-who h2 { font-size: 1.55rem; margin-block: 2px 8px; }
 .avatar-button {
+  position: relative;
   flex: none;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
   padding: 3px;
   border: 0;
   border-radius: var(--radius-button);
   background: none;
-  color: #fff;
-  font-size: 0.85rem;
-  line-height: 1.3;
   cursor: pointer;
 }
-.avatar-button > span:last-child { text-decoration: underline; text-underline-offset: 3px; }
+.avatar-pen::before { content: '✏️'; }
+.avatar-pen {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: #fff;
+  font-size: 0.85rem;
+}
 .avatar-button:active .avatar { transform: scale(0.94); }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill { margin: 0; padding: 2px 10px; border-radius: 1rem; font-size: 1rem; background: rgb(255 255 255 / 0.14); font-weight: 600; }
 .pill-level { background: var(--coin); color: var(--ink); font-family: var(--heading); }
-.hero-note { margin: 0 4px 10px; font-size: 0.95rem; line-height: 1.35; }
 .level { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 0 4px 12px; }
 .level progress { flex: 1 1 6rem; width: 0; height: 14px; margin: 0; background: rgb(255 255 255 / 0.2); }
 .level progress::-webkit-progress-bar { background: none; }
@@ -464,8 +471,23 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .way-name { font-weight: 600; }
 .way progress { margin-block: 6px; }
 .way .short { font-size: 0.95rem; }
-.way-do { color: var(--go); font-weight: 600; margin-block-start: 4px; }
-.way > .button { margin-block: 8px 0; padding-inline: 4px; }
+/* Buttons to look at; the link around them is what is pressed. */
+.way > .button { display: flex; align-items: center; justify-content: center; margin-block-start: auto; padding: 6px; line-height: 1.2; text-align: center; }
+.way-name + .button { margin-block-start: 6px; }
+.way-do { border-color: var(--go); color: var(--go); background: var(--card); }
+.way-pot { border-color: var(--gem); color: var(--gem); }
+.way-ready { color: var(--go); font-weight: 600; margin-block-start: 4px; }
+.way-win { margin: 0; font: 600 1.25rem/1.25 var(--heading); }
+.tiles-won { grid-template-columns: 100%; }
+.tiles-won > .tile:not(.tile-won) .way { flex-flow: row wrap; align-items: center; gap: 0 10px; }
+.tiles-won > .tile:not(.tile-won) .way-name { flex: 1 1 6rem; }
+.tiles-won .way > .way-pot { margin: 0; padding-inline: 16px; }
+.tiles-won .way > .gem { order: 1; }
+.tile-won { background: var(--gold); box-shadow: inset 0 0 0 3px var(--coin); padding: 12px; }
+.tile-won .way { border-color: var(--coin); }
+.tile-won .way-name { font-size: 1.05rem; margin-block-start: 2px; }
+.tile-won .way-buy { min-height: 52px; margin-block-start: 10px; font-size: 1.2rem; }
+.tile-won .actions { align-items: center; margin-block-end: 0; }
 .kids { list-style: none; padding-block: 4px; }
 .kids li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-block: 6px; }
 .kids li + li { border-block-start: 1px solid var(--line); }
@@ -527,14 +549,34 @@ progress::-moz-progress-bar { border-radius: 999px; }
 }
 .blank-icon { display: block; font-size: 2.25rem; line-height: 1.3; }
 
+.blank > h3 { color: var(--ink); margin-block: 4px; }
+.blank > p { margin-block-end: 8px; }
+.blank > :last-child { margin-block-end: 0; }
+
 .prize { --tint: var(--gold); padding: 12px; }
+.prize:focus { outline: none; }
 .prize-family, .proposal { --tint: #E3ECFC; }
 .prize .title-row { margin-block-end: 0; }
 .prize .title-row h3 { flex-basis: 5.25rem; }
-.prize progress { margin-block: 10px 6px; }
-.prize .actions { margin-block-end: 0; }
-.is-goal { border-color: var(--coin); box-shadow: 0 0 0 1px var(--coin); background: #FFFBEF; }
-.goal[aria-pressed='true'] { background: var(--coin); border-color: var(--coin); }
+.prize progress { margin-block: 10px 2px; }
+.prize-do { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin-block-start: 6px; }
+.prize-do > .button { flex: 1 1 6rem; padding-inline: 12px; }
+.prize-do > .button-plain { border-color: var(--go); color: var(--go); }
+.prize-family .button-plain { border-color: var(--gem); color: var(--gem); }
+.prize-do > .short { flex: 1 1 6rem; }
+.star { flex: 1 1 6.5rem; min-height: 44px; padding: 8px 4px; border: 0; border-radius: var(--radius-button); background: none; color: var(--muted); font-weight: 600; cursor: pointer; }
+.star:active { background: var(--bg); }
+
+/* The one to look at first. */
+.is-goal { padding: 16px; border: 3px solid var(--coin); background: var(--gold); }
+.is-goal .task-icon { width: 4.5rem; height: 4.5rem; background: var(--card); font-size: 2.75rem; }
+.is-goal h3 { font-size: 1.4rem; }
+.is-goal .amount { font-size: 1.15rem; }
+.is-goal progress { height: 18px; margin-block: 14px 8px; background: #EBDDB0; }
+.is-goal progress::-webkit-progress-bar { background: none; }
+.is-goal .short { flex: 1 1 auto; color: var(--ink); font-size: 1.1rem; font-weight: 600; }
+.is-goal .button { flex-basis: 100%; min-height: 52px; font-size: 1.2rem; }
+.is-goal .star { color: var(--ink); }
 
 .titles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 10px; }
 .titles .card { margin: 0; padding: 12px; }
@@ -547,6 +589,17 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .ranks li { flex-wrap: wrap; gap: 6px 10px; }
 .ranks .grow { flex: 1 1 5rem; }
 .ranks .amount { margin-inline-start: auto; }
+
+/* The first, or several who share it, side by side. */
+.ranks { display: flex; flex-wrap: wrap; overflow: hidden; }
+.ranks li { flex: 1 1 100%; }
+.ranks li:first-child, .ranks li:last-child { border-radius: 0; }
+.ranks li.first { flex: 1 1 7rem; flex-direction: column; gap: 6px; padding: 10px 8px 14px; border: 0; background: var(--gold); text-align: center; }
+.ranks .first .amount { margin: 0; font-size: 1.2rem; }
+.first strong { font: 600 1.3rem/1.2 var(--heading); }
+.first .avatar { box-shadow: 0 0 0 4px var(--coin); }
+.crown { margin-block-end: -10px; font-size: min(2rem, 12vw); line-height: 1; }
+.first-place { margin-block-start: -12px; padding: 1px 12px; border-radius: 999px; background: var(--coin); font: 600 1rem/1.4 var(--heading); z-index: 1; }
 
 .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .badges li {
@@ -602,6 +655,19 @@ progress::-moz-progress-bar { border-radius: 999px; }
   .task-icon { width: 2.6rem; height: 2.6rem; font-size: 1.5rem; }
   .task-text > .values { gap: 3px; }
   .task-text .amount { padding-inline: 6px; }
+  .hero { padding: 10px; margin-block: 2px 16px; }
+  .hero-top { gap: 6px 8px; margin-block-end: 8px; padding-inline: 0; }
+  .hero-who h2 { font-size: 1.35rem; margin-block: 0 5px; }
+  .hero .avatar-big { width: 3.4rem; height: 3.4rem; font-size: 2rem; }
+  .hero .pill { padding: 1px 7px; font-size: 0.9rem; }
+  .level { padding-block-end: 8px; }
+  .level { gap: 2px 7px; padding-inline: 0; }
+  .level progress { flex-basis: 2rem; }
+  .level p { font-size: 0.9rem; }
+  .way { margin-block-start: 5px; padding-block-start: 5px; }
+  .way progress { margin-block: 4px; }
+  .balances p { padding: 6px 8px; gap: 4px; }
+  .balances .amount { padding-inline: 7px; font-size: 1.15rem; }
   .tile { padding: 8px; }
   .tile-top { gap: 2px; }
   .tile-top .amount { padding-inline: 7px; font-size: 1.15rem; }

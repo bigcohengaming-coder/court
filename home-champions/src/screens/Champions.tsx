@@ -117,7 +117,19 @@ export function Champions({ state }: { state: ActiveState; act: Act }) {
           ? <ol class="rows ranks" key={span}>
             {ranks.map(r => {
               // Ties share a place.
+              const tied = ranks.some(other => other !== r && other.coins === r.coins)
               const place = 1 + ranks.filter(other => other.coins > r.coins).length
+              if (place === 1 && r.coins > 0) {
+                return (
+                  <li key={r.memberId} class={r.memberId === me.id ? 'first me' : 'first'}>
+                    <span class="crown" aria-hidden="true">👑</span>
+                    <Avatar members={members} id={r.memberId} size="big" />
+                    <span class="first-place">מקום 1{tied && ', תיקו'}</span>
+                    <strong><Name members={members} id={r.memberId} /></strong>
+                    <Coins amount={r.coins} />
+                  </li>
+                )
+              }
               return (
                 <li key={r.memberId} class={r.memberId === me.id ? 'me' : undefined}>
                   <span class={`place place-${place}`}><span class="sr-only">מקום </span>{place}</span>

@@ -8,7 +8,7 @@ import { Who } from './Avatar'
 import { Hero, heroShape, type Go } from './Hero'
 import { PushCard, pushCard, PushSetting } from './Notifications'
 import type { Act, ActiveState, Task, TaskStatus } from '../types'
-import { Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
+import { Blank, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
 
 /** A child's own tasks, the ones to act on first. */
 const MINE_ORDER: TaskStatus[] = ['claimed', 'buyout_requested', 'submitted', 'with_parent']
@@ -80,6 +80,9 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
   const others = tasks.filter(t => DOING[t.status] && !isMine(t))
   const done = tasks.filter(t => t.status === 'done')
 
+  // Nothing of theirs yet: whoever has just joined is told how it goes.
+  const fresh = child && !mine.length && state.stats !== undefined && !state.stats[me.id]?.done
+
   const push = usePush()
   const vapidKey = state.vapidPublicKey ?? null
 
@@ -87,7 +90,7 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
   const [, setAgain] = useState(0)
   // A card that changes, leaves or arrives, the hero's too, moves the buttons below it.
   const guard = useListGuard(JSON.stringify([
-    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push), heroShape(state)
+    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance]), open.map(t => t.id), pushCard(push), heroShape(state), fresh
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
@@ -101,25 +104,26 @@ export function Board({ state, act, go }: { state: ActiveState; act: Act; go: Go
       <PushCard push={push} vapidKey={vapidKey} />
 
       <div {...guard.props}>
-      {child && (
+      {mine.length > 0 && (
         <Section title="המטלות שלי">
           {mine.map(t => <MyTask key={t.id} task={t} balance={balance} act={guard.act} onBuyout={() => setBuying(t.id)} />)}
-          {!mine.length && (
-            <p class={open.length ? 'blank' : 'quiet'}>{open.length ? 'אין אצלך מטלות כרגע. אפשר לבחור אחת מהפנויות.' : 'אין אצלך מטלות כרגע.'}</p>
-          )}
         </Section>
       )}
 
       <Section title="פנויות בלוח">
+        {open.length > 0 && fresh && <p class="quiet">בוחרים מטלה, עושים אותה, והורה מאשר. ככה מרוויחים מטבעות!</p>}
         {open.map(t => (
           <TaskCard key={t.id} task={t} beside={child &&
             <Button onClick={() => { void guard.act('claim_task', { p_task_id: t.id }) }}>אני על זה!</Button>} />
         ))}
-        {!open.length && (
-          <p class="blank">
-            <span class="blank-icon" aria-hidden="true">{child ? '✨' : '📋'}</span>
-            {child ? 'הלוח נקי! אין מטלות פנויות כרגע.' : 'אין מטלות פנויות. מוסיפים מטלות בלשונית ״הורים״.'}
-          </p>
+        {!open.length && (fresh && !tasks.length
+          ? <Blank icon="🌱" title="עוד אין מטלות בלוח">
+            <p>ברגע שההורים יוסיפו מטלה, היא תופיע כאן. על כל מטלה מקבלים מטבעות, ובמטבעות קונים פרסים.</p>
+            {!members.find(m => m.id === me.id)?.avatar && <p>בינתיים אפשר לבחור תמונה: לוחצים על העיגול למעלה.</p>}
+          </Blank>
+          : child
+            ? <Blank icon="✨" title="הלוח נקי!"><p>אין מטלות פנויות כרגע.</p></Blank>
+            : <Blank icon="📋" title="אין מטלות פנויות"><p>מוסיפים מטלות בלשונית ״הורים״.</p></Blank>
         )}
       </Section>
       </div>

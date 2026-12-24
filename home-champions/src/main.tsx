@@ -19,7 +19,7 @@ import { newHome, NewHome } from './screens/NewHome'
 import { Welcome } from './screens/Welcome'
 import { useAppState } from './state'
 import { isActive, type Act, type ActiveState, type OutsideState } from './types'
-import { Button, CurrentToast, EmptyState, Toast } from './ui'
+import { bring, Button, CurrentToast, EmptyState, Toast } from './ui'
 import { keepUpToDate } from './update'
 
 // The ids are what notification links put in ?tab= (supabase/functions/send-push/payload.ts).
@@ -48,10 +48,12 @@ function useTab() {
       navigator.serviceWorker?.removeEventListener('message', onMessage)
     }
   }, [])
-  const go = (id: string) => {
+  const go: Go = (id, at) => {
     history.replaceState(null, '', `?tab=${id}`)
     setTab(id)
     scrollTo(0, 0)
+    // Once the new screen has been drawn.
+    if (at) requestAnimationFrame(() => bring(at))
   }
   return [tab, go] as const
 }

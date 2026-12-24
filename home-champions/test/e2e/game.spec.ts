@@ -105,9 +105,9 @@ test('the hero card tells the level, the way to the next one and the streak', as
 
   await expect(hero(page)).toContainText('המטלה הבאה פותחת רצף')
   const task = await finished(home, noa, 'קיפול כביסה')
-  await expect(hero(page)).toContainText('מטלה אחת מחכה לאישור, ואז תיספר ברצף')
+  await expect(hero(page)).toContainText('מטלה אחת מחכה לאישור')
   await finished(home, noa, 'שטיפת כלים')
-  await expect(hero(page)).toContainText('2 מטלות מחכות לאישור, ואז ייספרו ברצף')
+  await expect(hero(page)).toContainText('2 מטלות מחכות לאישור')
   await approve(home, task)
   await expect(hero(page)).toContainText('יום אחד ברצף')
 })
@@ -131,7 +131,7 @@ test('a home with no children opens every tab', async ({ page, request }) => {
   await expect(balances(page)).toContainText('0 💎')
   await expect(balances(page)).toContainText('עוד אין ילדים בבית')
   await page.getByRole('link', { name: 'היכל הפרסים' }).click()
-  await expect(region(page, 'פרסים אישיים')).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('עוד אין פרסים')
   await page.getByRole('link', { name: 'אלופים' }).click()
   await expect(region(page, 'הדירוג')).toBeVisible()
   await expect(region(page, 'ההישגים')).toHaveCount(0)
@@ -163,7 +163,10 @@ test('a goal: chosen, on the way, reached, bought, and another', async ({ page, 
 
   await home.give(15, noa)
   await home.owner.rpc('save_chore', { p: { name: 'שטיפה', icon: '🧽', category: 'ניקיון', personalValue: 1, groupValue: 1, recurrence: 'once' } })
-  await balances(page).getByRole('link', { name: /יש מספיק/ }).click()
+  await expect(balances(page)).toContainText('הגעת ליעד!')
+  await balances(page).getByRole('link', { name: /לקנות/ }).click()
+  // It leads to the prize itself.
+  await expect(card(page, 'גלידה גולדה')).toBeFocused()
   await card(page, 'גלידה גולדה').getByRole('button', { name: 'לקנות' }).click()
   await dialog(page).getByRole('button', { name: 'לקנות' }).click()
   await expect(dialog(page)).toBeHidden()
@@ -274,7 +277,12 @@ test('the pot shows the way to the nearest family prize, and one that can be pro
   await expect(balances(page)).toContainText('ערב סושי')
   await expect(balances(page)).toContainText('חסרים עוד 50 💎')
   const pizza = await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
-  await expect(balances(page)).toContainText('אפשר כבר להציע: ערב פיצה')
+  await expect(balances(page)).toContainText('ערב פיצה')
+  await expect(balances(page)).not.toContainText('ערב סושי')
+  await balances(page).getByRole('link', { name: /להציע/ }).click()
+  await expect(card(page, 'ערב פיצה')).toBeFocused()
+  await expect(card(page, 'ערב פיצה')).toBeInViewport({ ratio: 1 })
+  await page.getByRole('link', { name: 'לוח' }).click()
   await itay.rpc('propose_prize', { p_prize_id: pizza, p_request_id: crypto.randomUUID() })
   await expect(balances(page)).not.toContainText('ערב פיצה')
   await expect(balances(page)).toContainText('חסרים עוד 50 💎')
@@ -299,6 +307,81 @@ test('when the hero card grows and moves the chores, a tap meant for another is 
   await expect(region(page, 'המטלות שלי').getByRole('article')).toHaveCount(0)
   await card(page, 'קיפול כביסה').getByRole('button', { name: 'אני על זה!' }).click()
   await expect(region(page, 'המטלות שלי').getByRole('article')).toHaveCount(1)
+})
+
+test('the goal comes first among the prizes, and has the one loud button', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 12 })
+  const goal = await home.addPrize({ name: 'גלידה גולדה', kind: 'personal', price: 30 })
+  await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 10 })
+  await home.give(40, noa)
+  await home.give(20)
+  await noa.rpc('set_goal', { p_prize_id: goal })
+  await open(page, noa, 'prizes')
+  await expect(region(page, 'היעד שלי').getByRole('article')).toHaveAccessibleName('גלידה גולדה')
+  await expect(page.getByRole('main').getByRole('article').first()).toHaveAccessibleName('גלידה גולדה')
+  await expect(page.locator('main article .button-go')).toHaveText(['לקנות'])
+  await expect(card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' })).toBeVisible()
+  // Another is chosen: it takes the first place, in sight and with the focus.
+  await card(page, 'משקה ריבר').getByRole('button', { name: 'לסמן כיעד' }).click()
+  await expect(region(page, 'היעד שלי').getByRole('article')).toHaveAccessibleName('משקה ריבר')
+  await expect(card(page, 'משקה ריבר')).toBeFocused()
+  await expect(card(page, 'משקה ריבר')).toBeInViewport({ ratio: 1 })
+  // Once bought it is a prize like the others, until something is chosen.
+  await card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' }).click()
+  await dialog(page).getByRole('button', { name: 'לקנות' }).click()
+  await expect(region(page, 'היעד שלי')).toHaveCount(0)
+  await expect(page.getByRole('main')).toContainText('היעד הושג')
+  await card(page, 'משקה ריבר').getByRole('button', { name: 'לסמן כיעד' }).click()
+  await expect(region(page, 'היעד שלי')).toContainText('משקה ריבר')
+})
+
+test('on the smallest phone the button of the first chore is in sight at once', async ({ page, request }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const goal = await home.addPrize({ name: 'גלידה גולדה', kind: 'personal', price: 240 })
+  await home.addPrize({ name: 'ערב סושי', kind: 'family', price: 220 })
+  await home.addPrize({ name: 'ערב פיצה', kind: 'family', price: 100 })
+  await noa.rpc('set_goal', { p_prize_id: goal })
+  await home.give(144, noa)
+  await home.give(144)
+  await approve(home, await finished(home, noa, 'שטיפת כלים'))
+  await finished(home, noa, 'פינוי מדיח')
+  const id = await home.addTask({ name: 'קיפול כביסה' })
+  await open(page, noa)
+  const inSight = async (name: string) => {
+    const button = (await card(page, 'קיפול כביסה').getByRole('button', { name }).boundingBox())!
+    const tabs = (await page.getByRole('navigation', { name: 'ניווט ראשי' }).boundingBox())!
+    expect(button.y + button.height, name).toBeLessThanOrEqual(tabs.y)
+  }
+  await expect(hero(page)).toContainText('יום אחד ברצף')
+  await expect(hero(page)).toContainText('מטלה אחת מחכה לאישור')
+  await noa.rpc('claim_task', { p_task_id: id })
+  await expect(card(page, 'קיפול כביסה').getByRole('button', { name: 'בוצע!' })).toBeVisible()
+  await inSight('בוצע!')
+  // And with nothing of one's own, the free ones come right after the card.
+  await home.sql(`update public.tasks set status = 'done' where status = 'submitted'`)
+  await noa.rpc('release_task', { p_task_id: id })
+  await expect(card(page, 'קיפול כביסה').getByRole('button', { name: 'אני על זה!' })).toBeVisible()
+  await inSight('אני על זה!')
+})
+
+test('whoever has just joined is told what comes next', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  await open(page, noa)
+  const main = page.getByRole('main')
+  await expect(main).toContainText('עוד אין מטלות בלוח')
+  await expect(main).toContainText('בינתיים אפשר לבחור תמונה')
+  await page.getByRole('link', { name: 'היכל הפרסים' }).click()
+  await expect(main.getByRole('heading', { name: 'עוד אין פרסים' })).toBeVisible()
+  await main.getByRole('button', { name: 'ללוח המטלות' }).click()
+  await home.addTask({ name: 'קיפול כביסה' })
+  await expect(main).toContainText('בוחרים מטלה, עושים אותה, והורה מאשר')
+  await approve(home, await finished(home, noa, 'שטיפת כלים'))
+  await expect(main).not.toContainText('בוחרים מטלה')
 })
 
 // ------------------------------------------------------------------------- celebration
@@ -483,6 +566,24 @@ test('a celebration waits for whoever left in the middle of it', async ({ page, 
   await page.waitForTimeout(1000)
   await expect(cheer(page)).toContainText('קיפול כביסה')
   await expect(cheer(page)).toHaveText('', { timeout: 7000 })
+})
+
+test('the first place stands out, also when it is shared', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay, mia] = home.kids
+  await home.give(20, noa)
+  await home.give(5, itay)
+  await open(page, noa, 'champions')
+  const rows = region(page, 'הדירוג').getByRole('listitem')
+  const big = async (n: number) => (await rows.nth(n).locator('.avatar').boundingBox())!.width > 50
+  await expect(rows.first()).toContainText('מקום 1')
+  await expect(rows.first()).not.toContainText('תיקו')
+  expect([await big(0), await big(1), await big(2)]).toEqual([true, false, false])
+  await home.give(20, mia)
+  await page.reload()
+  await expect(rows.nth(1)).toContainText('תיקו')
+  await expect(rows.nth(0)).toContainText('תיקו')
+  expect([await big(0), await big(1), await big(2)]).toEqual([true, true, false])
 })
 
 // ------------------------------------------------------------------------- badges

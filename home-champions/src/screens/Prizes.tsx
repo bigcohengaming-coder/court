@@ -1,10 +1,12 @@
-import { useState } from 'preact/hooks'
-import { noteGoal } from '../goal'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { goalNote, noteGoal } from '../goal'
 import { useListGuard } from '../guard'
+import { goalOf } from '../progress'
 import { useRequests } from '../requests'
 import type { Act, ActiveState, Prize, Purchase } from '../types'
-import { Balances, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
+import { Balances, Blank, bring, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section } from '../ui'
 import { Who } from './Avatar'
+import { prizeAt, type Go } from './Hero'
 
 type CardProps = {
   prize: Prize
@@ -14,7 +16,8 @@ type CardProps = {
   buy: string | null
   proposed?: boolean
   onBuy: () => void
-  /** Whether it is the child's goal, and how to make it so or not. Only for a prize that can be one. */
+  /** Whether it is the child's goal, which stands out, and how to make it so or not. Only for a prize
+   * that can be one. */
   goal?: boolean
   onGoal?: () => void
 }
@@ -22,28 +25,30 @@ type CardProps = {
 function PrizeCard({ prize, have, buy, proposed, onBuy, goal, onGoal }: CardProps) {
   const family = prize.kind === 'family'
   const short = have === null ? 0 : prize.price - have
+  const can = buy !== null && !proposed && short <= 0
   return (
-    <article class={`card prize prize-${prize.kind}${goal ? ' is-goal' : ''}`} aria-label={prize.name}>
+    <article id={prizeAt(prize.id)} tabIndex={-1} aria-label={prize.name}
+      class={`card prize prize-${prize.kind}${goal ? ' is-goal' : ''}`}>
       <div class="title-row">
         <span class="task-icon" aria-hidden="true">{prize.icon}</span>
         <h3><bdi>{prize.name}</bdi></h3>
         {family ? <Gems amount={prize.price} /> : <Coins amount={prize.price} />}
       </div>
-      {have !== null && short > 0 && (
-        <progress class={family ? 'gem' : 'coin'} max={prize.price} value={Math.max(0, have)}
+      {have !== null && (short > 0 || goal) && (
+        <progress class={family ? 'gem' : 'coin'} max={prize.price} value={Math.max(0, Math.min(have, prize.price))}
           aria-label="כמה כבר נאסף" />
       )}
-      {proposed
-        ? <p class="status"><span aria-hidden="true">🗳️</span> בהצבעה עכשיו, למעלה</p>
-        : <>
-          {short > 0 && <p><Missing amount={short} kind={family ? 'gem' : 'coin'} /></p>}
-          {buy && <div class="actions compact">
-            <Button disabled={short > 0} onClick={onBuy}>{buy}</Button>
-            {onGoal && <button type="button" class="button button-plain goal" aria-pressed={goal} onClick={onGoal}>
-              <span aria-hidden="true">{goal ? '★' : '☆'}</span> {goal ? 'היעד שלי' : 'לסמן כיעד'}
-            </button>}
-          </div>}
-        </>}
+      {proposed && <p class="status"><span aria-hidden="true">🗳️</span> בהצבעה עכשיו, למעלה</p>}
+      {goal && can && <p class="way-win"><span aria-hidden="true">🎉</span> יש מספיק מטבעות!</p>}
+      {!proposed && (short > 0 || can || onGoal) && (
+        <div class="prize-do">
+          {short > 0 && <Missing amount={short} kind={family ? 'gem' : 'coin'} />}
+          {can && <Button variant={goal ? 'go' : 'plain'} onClick={onBuy}>{buy}</Button>}
+          {onGoal && <button type="button" class="star" aria-pressed={goal} onClick={onGoal}>
+            <span aria-hidden="true">{goal ? '★' : '☆'}</span> {goal ? 'היעד שלי' : 'לסמן כיעד'}
+          </button>}
+        </div>
+      )}
     </article>
   )
 }
@@ -97,17 +102,21 @@ function Purchases({ title, list, state }: { title: string; list: Purchase[]; st
   )
 }
 
-export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
-  const { me, members, balances, prizes, purchases, goalPrizeId } = state
+export function Prizes({ state, act, go }: { state: ActiveState; act: Act; go: Go }) {
+  const { me, members, balances, prizes, purchases } = state
   const child = me.role === 'child'
   const balance = balances.personal[me.id] ?? 0
   const onlyChild = members.filter(m => m.role === 'child' && m.status === 'active').length === 1
   const proposals = purchases.filter(p => p.status === 'proposed')
 
+  // One that was bought is a prize like the others, until something is chosen.
+  const saved = child ? goalOf(state, goalNote(state)) : null
+  const goal = saved?.is === 'short' || saved?.is === 'enough' ? saved.prize : null
+
   // Proposals come and go above the shelves, and a line of what is missing moves what is under it.
   const guard = useListGuard(JSON.stringify([
     proposals.map(p => [p.id, p.votes.length, balances.group < p.price]),
-    prizes.map(z => [z.id, z.price > (z.kind === 'family' ? balances.group : balance), z.id === goalPrizeId])
+    prizes.map(z => [z.id, z.price > (z.kind === 'family' ? balances.group : balance)]), saved?.is, goal?.id
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
@@ -118,29 +127,35 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
     && !proposals.some(p => p.prizeId === z.id))
   const refused = proposals.find(p => p.id === refusing && !p.votes.includes(me.id))
 
-  const setGoal = (id: string | null) => {
-    if (id) noteGoal(state, id)
-    void guard.act('set_goal', { p_prize_id: id })
+  // The card that was pressed moves to another place, and is followed there.
+  const picked = useRef<string | null>(null)
+  useEffect(() => {
+    if (picked.current) bring(prizeAt(picked.current))
+    picked.current = null
+  }, [goal?.id])
+  const setGoal = async (prize: Prize, on: boolean) => {
+    if (on) noteGoal(state, prize.id)
+    picked.current = prize.id
+    if (!(await guard.act('set_goal', { p_prize_id: on ? prize.id : null })).ok) picked.current = null
   }
 
+  const show = (z: Prize) => (
+    <PrizeCard key={z.id} prize={z}
+      have={z.kind === 'family' ? balances.group : child ? balance : null}
+      buy={child ? (z.kind === 'family' ? 'להציע לכולם' : 'לקנות') : null}
+      proposed={proposals.some(p => p.prizeId === z.id)}
+      onBuy={() => { requests.begin(z.id); setBuying(z.id) }}
+      goal={z === goal}
+      onGoal={child && z.kind === 'personal' ? () => { void setGoal(z, z !== goal) } : undefined} />
+  )
   const shelf = (kind: Prize['kind'], title: string) => {
-    const list = prizes.filter(z => z.kind === kind)
-    return (
-      <Section title={title}>
-        {list.map(z => (
-          <PrizeCard key={z.id} prize={z}
-            have={kind === 'family' ? balances.group : child ? balance : null}
-            buy={child ? (kind === 'family' ? 'להציע לכולם' : 'לקנות') : null}
-            proposed={proposals.some(p => p.prizeId === z.id)}
-            onBuy={() => { requests.begin(z.id); setBuying(z.id) }}
-            goal={z.id === goalPrizeId}
-            onGoal={child && kind === 'personal' ? () => setGoal(z.id === goalPrizeId ? null : z.id) : undefined} />
-        ))}
-        {!list.length && (
-          <p class="blank">{child ? 'עוד אין כאן פרסים. אפשר לבקש מההורים להוסיף.' : 'עוד אין כאן פרסים. מוסיפים בלשונית ״הורים״.'}</p>
-        )}
-      </Section>
-    )
+    const list = prizes.filter(z => z.kind === kind && z !== goal)
+    return list.length > 0 && <Section title={title}>
+      {child && kind === 'personal' && !goal && (saved?.is === 'bought'
+        ? <p class="way-win"><span aria-hidden="true">🎉</span> היעד הושג! לאיזה פרס חוסכים עכשיו?</p>
+        : <p class="quiet">מסמנים פרס כיעד, והלוח מראה כמה עוד חסר.</p>)}
+      {list.map(show)}
+    </Section>
   }
 
   return (
@@ -152,8 +167,15 @@ export function Prizes({ state, act }: { state: ActiveState; act: Act }) {
           {proposals.map(p => <Proposal key={p.id} purchase={p} state={state} act={guard.act} onNo={() => setRefusing(p.id)} />)}
         </Section>
       )}
-      {shelf('personal', child ? 'הפרסים שלי' : 'פרסים אישיים')}
+      {goal && <Section title="היעד שלי">{show(goal)}</Section>}
+      {shelf('personal', !child ? 'פרסים אישיים' : goal ? 'עוד פרסים' : 'הפרסים שלי')}
       {shelf('family', 'פרסים משפחתיים')}
+      {!prizes.length && <Blank icon="🎁" title="עוד אין פרסים">
+        {child
+          ? <><p>אפשר לבקש מההורים להוסיף פרס ששווה לחסוך אליו. בינתיים צוברים מטבעות.</p>
+            <Button variant="plain" onClick={() => go('board')}>ללוח המטלות</Button></>
+          : <p>מוסיפים פרסים בלשונית ״הורים״, וכל הבית רואה אותם כאן.</p>}
+      </Blank>}
       </div>
       <Purchases title="ממתינים למסירה" list={purchases.filter(p => p.status === 'to_give')} state={state} />
       <Purchases title="ניתנו לאחרונה" list={purchases.filter(p => p.status === 'given').reverse()} state={state} />

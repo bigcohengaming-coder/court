@@ -134,9 +134,9 @@ test('prizes: what is missing, and buying after a confirmation', async ({ page, 
   await home.give(150)
   await open(page, home.kids[0], 'prizes')
 
-  await expect(card(page, 'גלידה גולדה').getByRole('button', { name: 'לקנות' })).toBeDisabled()
+  await expect(card(page, 'גלידה גולדה').getByRole('button', { name: 'לקנות' })).toHaveCount(0)
   await expect(card(page, 'גלידה גולדה')).toContainText('חסרים עוד 10 🪙')
-  await expect(card(page, 'ערב סושי').getByRole('button', { name: 'להציע לכולם' })).toBeDisabled()
+  await expect(card(page, 'ערב סושי').getByRole('button')).toHaveCount(0)
   await expect(card(page, 'ערב סושי')).toContainText('חסרים עוד 50 💎')
 
   await card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' }).click()
@@ -337,7 +337,7 @@ test('a balance below zero is shown as it is', async ({ page, request }) => {
   await expect(card(page, 'שטיפת כלים').getByRole('button', { name: /שההורה יעשה/ })).toBeDisabled()
   await expect(card(page, 'שטיפת כלים')).toContainText('חסרים עוד 25 🪙')
   await page.getByRole('link', { name: 'היכל הפרסים' }).click()
-  await expect(card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' })).toBeDisabled()
+  await expect(card(page, 'משקה ריבר').getByRole('button', { name: 'לקנות' })).toHaveCount(0)
   await expect(card(page, 'משקה ריבר')).toContainText('חסרים עוד 25 🪙')
   await expect(card(page, 'משקה ריבר').getByRole('progressbar')).toHaveAttribute('value', '0')
 })

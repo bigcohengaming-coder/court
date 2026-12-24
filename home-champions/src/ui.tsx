@@ -109,6 +109,13 @@ export function Section({ title, class: extra = '', children }: { title: string;
   )
 }
 
+/** Shows the thing with that id, and has it read out. */
+export function bring(id: string) {
+  const it = document.getElementById(id)
+  it?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  it?.focus({ preventScroll: true })
+}
+
 /** A member's name, which may be of someone who has since left the home. */
 export const Name = ({ members, id }: { members: Member[]; id: string | null }) =>
   <bdi>{members.find(m => m.id === id)?.name ?? 'כבר לא בבית'}</bdi>
@@ -166,6 +173,17 @@ export function ConfirmDialog({ confirm, variant = 'go', onConfirm, children, ..
         <Button variant="plain" onClick={dialog.onClose}>חזרה</Button>
       </div>
     </Dialog>
+  )
+}
+
+/** In place of a list with nothing in it: what will be there, and what to do meanwhile. */
+export function Blank({ icon, title, children }: { icon: string; title: string; children: ComponentChildren }) {
+  return (
+    <div class="blank">
+      <span class="blank-icon" aria-hidden="true">{icon}</span>
+      <h3>{title}</h3>
+      {children}
+    </div>
   )
 }
 
