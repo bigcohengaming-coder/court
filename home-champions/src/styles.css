@@ -599,6 +599,7 @@ progress::-moz-progress-bar { border-radius: 999px; }
 .first strong { font: 600 1.3rem/1.2 var(--heading); }
 .first .avatar { box-shadow: 0 0 0 4px var(--coin); }
 .crown { margin-block-end: -10px; font-size: min(2rem, 12vw); line-height: 1; }
+.my-place { display: inline-block; padding: 1px 10px; border-radius: 1rem; background: var(--ink); color: #fff; font-size: 0.9rem; font-weight: 600; }
 .first-place { margin-block-start: -12px; padding: 1px 12px; border-radius: 999px; background: var(--coin); font: 600 1rem/1.4 var(--heading); z-index: 1; }
 
 .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }

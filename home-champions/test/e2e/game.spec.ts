@@ -337,6 +337,23 @@ test('the goal comes first among the prizes, and has the one loud button', async
   await expect(region(page, 'היעד שלי')).toContainText('משקה ריבר')
 })
 
+test('a goal that shows only much later does not take the screen with it', async ({ page, request }) => {
+  const home = await makeHome(request)
+  for (const [name, price] of [['משקה ריבר', 30], ['גלידה', 60]] as const) await home.addPrize({ name, kind: 'personal', price })
+  await open(page, home.kids[0], 'prizes')
+  await expect(card(page, 'גלידה')).toBeVisible()
+  await page.waitForTimeout(500)
+  await page.route('**/rpc/get_state', r => r.abort())
+  await card(page, 'גלידה').getByRole('button', { name: 'לסמן כיעד' }).click()
+  await expect(page.locator('.stale')).toBeVisible()
+  await page.waitForTimeout(2300)
+  await page.unroute('**/rpc/get_state')
+  await page.evaluate(() => dispatchEvent(new Event('focus')))
+  await expect(region(page, 'היעד שלי')).toBeVisible()
+  await page.waitForTimeout(200)
+  await expect(card(page, 'גלידה')).not.toBeFocused()
+})
+
 test('on the smallest phone the button of the first chore is in sight at once', async ({ page, request }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const home = await makeHome(request)
@@ -584,6 +601,23 @@ test('the first place stands out, also when it is shared', async ({ page, reques
   await expect(rows.nth(1)).toContainText('תיקו')
   await expect(rows.nth(0)).toContainText('תיקו')
   expect([await big(0), await big(1), await big(2)]).toEqual([true, true, false])
+})
+
+test('one\'s own place in the ranking says so, not by colour alone', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay, mia] = home.kids
+  for (const kid of [noa, itay]) await home.give(20, kid)
+  await home.give(5, mia)
+  const rows = region(page, 'הדירוג').getByRole('listitem')
+  for (const [who, name] of [[noa, 'נועה'], [mia, 'מיה']] as const) {
+    await open(page, who, 'champions')
+    await expect(rows).toHaveCount(3)
+    await expect(rows.filter({ hasText: 'זה המקום שלך' })).toHaveCount(1)
+    await expect(rows.filter({ hasText: 'זה המקום שלך' })).toContainText(name)
+  }
+  await open(page, home.owner, 'champions')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.filter({ hasText: 'זה המקום שלך' })).toHaveCount(0)
 })
 
 // ------------------------------------------------------------------------- badges

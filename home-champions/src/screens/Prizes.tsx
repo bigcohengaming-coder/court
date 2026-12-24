@@ -136,7 +136,9 @@ export function Prizes({ state, act, go }: { state: ActiveState; act: Act; go: G
   const setGoal = async (prize: Prize, on: boolean) => {
     if (on) noteGoal(state, prize.id)
     picked.current = prize.id
-    if (!(await guard.act('set_goal', { p_prize_id: on ? prize.id : null })).ok) picked.current = null
+    const { ok } = await guard.act('set_goal', { p_prize_id: on ? prize.id : null })
+    // If the new state is late to come, the person is already somewhere else.
+    setTimeout(() => { if (picked.current === prize.id) picked.current = null }, ok ? 2000 : 0)
   }
 
   const show = (z: Prize) => (

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { badgesOf, kindColor, type Badge } from '../progress'
-import type { Act, ActiveState, Titles } from '../types'
+import type { Act, ActiveState, Rank, Titles } from '../types'
 import { Button, Coins, Name, Section } from '../ui'
 import { Avatar, Who } from './Avatar'
 
@@ -105,6 +105,8 @@ export function Champions({ state }: { state: ActiveState; act: Act }) {
   const [span, setSpan] = useState<'week' | 'total'>('week')
   const ranks = rankings[span]
   const most = Math.max(1, ...ranks.map(r => r.coins))
+  // In words: the first place is gold for everybody.
+  const mine = (r: Rank) => r.memberId === me.id && <span class="my-place">זה המקום שלך</span>
   return (
     <>
       <Section title="הדירוג">
@@ -127,6 +129,7 @@ export function Champions({ state }: { state: ActiveState; act: Act }) {
                     <span class="first-place">מקום 1{tied && ', תיקו'}</span>
                     <strong><Name members={members} id={r.memberId} /></strong>
                     <Coins amount={r.coins} />
+                    {mine(r)}
                   </li>
                 )
               }
@@ -135,7 +138,7 @@ export function Champions({ state }: { state: ActiveState; act: Act }) {
                   <span class={`place place-${place}`}><span class="sr-only">מקום </span>{place}</span>
                   <Avatar members={members} id={r.memberId} />
                   <span class="grow">
-                    <Name members={members} id={r.memberId} />
+                    <Name members={members} id={r.memberId} /> {mine(r)}
                     <progress max={most} value={Math.max(0, r.coins)} aria-hidden="true" />
                   </span>
                   <Coins amount={r.coins} />
