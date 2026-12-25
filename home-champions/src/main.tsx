@@ -142,7 +142,10 @@ function Setup() {
 render(configured ? <Home /> : <Setup />, document.getElementById('app')!)
 
 // Behind it is the screen with the same way out, for where nothing comes of this.
-if (configured && insideApp() === 'android' && !api.storedUserId() && !pendingCode()) leaveOnce()
+// Whoever has gone on from the first screen may be typing, or waiting for a code to be sent.
+if (configured && insideApp() === 'android') {
+  leaveOnce(() => !api.storedUserId() && !pendingCode() && (history.state?.view ?? 'start') === 'start')
+}
 
 // Built apps only: in development it would serve old files.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

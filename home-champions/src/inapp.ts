@@ -30,17 +30,20 @@ export function cleanLink() {
 const LEFT = 'hc.outside'
 
 /** Goes there by itself, once a visit. Not where that cannot be noted: whoever came back would be sent
- * off again and again. */
-export function leaveOnce() {
-  try {
-    if (sessionStorage.getItem(LEFT)) return
-    sessionStorage.setItem(LEFT, '1')
-    if (!sessionStorage.getItem(LEFT)) return
-  } catch {
-    return
+ * off again and again. `free`: whether the person may be moved, asked at the moment of going. */
+export function leaveOnce(free: () => boolean) {
+  const go = () => {
+    if (!free()) return
+    try {
+      if (sessionStorage.getItem(LEFT)) return
+      sessionStorage.setItem(LEFT, '1')
+      if (!sessionStorage.getItem(LEFT)) return
+    } catch {
+      return
+    }
+    location.assign(intentTo(cleanLink()))
   }
   // Once all of it has arrived: going cuts off whatever is still loading, and the page may stay.
-  const go = () => location.assign(intentTo(cleanLink()))
   if (document.readyState === 'complete') go()
   else addEventListener('load', go, { once: true })
 }

@@ -187,6 +187,73 @@ test('not while a code by email is waited for, and not once somebody is signed i
   await page.context().close()
 })
 
+/** On Android, with the page still waiting for its picture, so that it has not left yet. */
+async function held(browser: Browser): Promise<{ page: Page; seen: string[]; arrive(): Promise<void> }> {
+  const page = await inside(browser, 'android', false)
+  const seen = await departures(page)
+  let release = () => {}
+  const until = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/icons/icon.svg', async route => { await until; await route.continue() })
+  await page.goto('/', { waitUntil: 'commit' })
+  await expect(start(page)).toBeVisible()
+  // Now and then this Chromium drops every touch on a page that is still loading, before the page
+  // hears of it, or has the picture already. Then another is taken.
+  await page.evaluate(() => addEventListener('click', () => { document.title = 'heard' }, { once: true }))
+  await page.locator('h1').click()
+  await page.waitForTimeout(100)
+  if (await page.title() !== 'heard' || await page.evaluate(() => document.readyState) === 'complete') {
+    await page.context().close()
+    return held(browser)
+  }
+  return {
+    page, seen,
+    async arrive() {
+      release()
+      await page.waitForLoadState('load')
+      await settled(page)
+    }
+  }
+}
+
+test('a page that is slow to load goes once it has, if nothing was done meanwhile', async ({ browser }) => {
+  const { page, seen, arrive } = await held(browser)
+  await settled(page)
+  expect(seen).toEqual([])
+  await arrive()
+  expect(seen).toHaveLength(1)
+  await page.context().close()
+})
+
+for (const [what, act] of [
+  ['asked for a code', async page => { await start(page).click(); await askCode(page) }],
+  ['asked for a code and went back to the first screen', async page => {
+    await start(page).click()
+    await askCode(page)
+    await button(page, 'חזרה').click()
+    await button(page, 'חזרה').click()
+    await expect(start(page)).toBeVisible()
+  }],
+  ['asked for a code that is still being sent', async page => {
+    await page.route('**/auth/v1/otp', () => {})
+    await start(page).click()
+    await page.getByLabel('כתובת מייל').fill('noa@example.com')
+    await button(page, 'לשלוח לי קוד').click()
+  }],
+  ['signed in', async page => {
+    await start(page).click()
+    await withCode(page)
+    await expect(button(page, 'ליצור משתמש')).toBeVisible()
+  }]
+] as [string, (page: Page) => Promise<void>][]) {
+  test(`a page that is slow to load does not move somebody who has ${what}`, async ({ browser }) => {
+    const { page, seen, arrive } = await held(browser)
+    await act(page)
+    await arrive()
+    expect(seen).toEqual([])
+    await page.context().close()
+  })
+}
+
 test('not where it could not be remembered, which would go round and round', async ({ browser }) => {
   for (const how of ['throws', 'forgets']) {
     const page = await inside(browser, 'android', false)

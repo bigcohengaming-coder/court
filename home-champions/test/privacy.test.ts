@@ -33,6 +33,34 @@ test('everything that the database keeps is on the page', () => {
   for (const said of Object.values(KEPT).flat()) expect(text).toContain(said)
 })
 
+test('it says what stays longer than one would think', () => {
+  // Supabase makes the user when the code is asked for.
+  expect(read('src/api.ts')).toContain('create_user: true')
+  expect(text).toContain('הכתובת נשמרת כבר כשמבקשים קוד, גם אם לא מקלידים אותו ולא יוצרים משתמש')
+  // Cleared by app.bad_code alone, and only its caller's.
+  expect(migrations.match(/delete from public\.code_attempts/g)).toHaveLength(1)
+  expect(text).toContain('נמחק רק אם אותו משתמש טועה שוב, ולכן הוא יכול להישאר תמיד')
+})
+
+/** For each thing that the app keeps on the phone, what the page calls it. */
+const ON_PHONE: Record<string, string> = {
+  'hc.auth': 'החיבור לאפליקציה', 'hc.state.v3': 'המידע האחרון שהוצג', 'hc.username': 'שם המשתמש האחרון',
+  'hc.code': 'הכתובת שאליה נשלח', 'hc.seen.': 'מה כבר נחגג', 'hc.goal.': 'הפרס שחוסכים אליו',
+  'hc.push.off': 'העדפות קטנות', 'hc.push.dismissed': 'העדפות קטנות', 'hc.push.serves': 'העדפות קטנות',
+  'hc.showCode': 'העדפות קטנות', 'hc.google': 'באמצע כניסה עם Google', 'hc.outside': 'העדפות קטנות',
+  // Against the pretended server only.
+  'hc.devUser': '', 'hc.dev-verifier.': ''
+}
+
+test('everything that the phone keeps is on the page', () => {
+  const src = readdirSync(join(root, 'src'), { recursive: true }).map(String).filter(f => /\.tsx?$/.test(f))
+    .map(f => read(`src/${f}`)).join('\n')
+  const names = new Set([...src.matchAll(/['`](hc\.[\w.-]+)/g)].map(m => m[1]))
+  expect([...names].sort()).toEqual(Object.keys(ON_PHONE).sort())
+  for (const said of Object.values(ON_PHONE)) expect(text).toContain(said)
+  expect(text).toContain('נשארים בטלפון גם אחרי ההתנתקות')
+})
+
 test('the times are those of the code', () => {
   const within = (what: RegExp) => migrations.match(what)?.[1]
   expect(within(/f\.created_at < now\(\) - interval '(\d+) days'/)).toBe('14')

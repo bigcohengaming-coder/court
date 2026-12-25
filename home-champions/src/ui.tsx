@@ -110,10 +110,10 @@ export function Toast({ toast, onDone }: { toast: ToastMessage; onDone: () => vo
   return <ToastRegion toast={toast} />
 }
 
-/** `headingRef`: for moving the focus to the title, when what had it is gone. */
 /** To public/privacy.html, a page beside the app. */
 export const PrivacyLink = () => <p class="privacy"><a class="link" href="/privacy.html">פרטיות</a></p>
 
+/** `headingRef`: for moving the focus to the title, when what had it is gone. */
 export function Section({ title, class: extra = '', headingRef, children }: {
   title: string; class?: string; headingRef?: Ref<HTMLHeadingElement>; children: ComponentChildren
 }) {
