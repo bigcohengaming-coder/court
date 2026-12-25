@@ -99,6 +99,12 @@ type WelcomeProps = {
 export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
   // Before the view, which it decides.
   const [pending, setPending] = useState(resume)
+  // The same, at once: an answer that comes late looks here whether anyone still waits for it.
+  const waiting = useRef(pending)
+  const wait = (next: PendingCode | null) => {
+    waiting.current = next
+    setPending(next)
+  }
   const { view, go, replace, back } = useView()
   const account = useAccount(state)
   // Set once the server has taken what was sent. Until a refresh succeeds, what shows is out of date.
@@ -141,6 +147,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
     try {
       await signIn()
       forgetCode()
+      waiting.current = null
       await done()
       setPending(null)
     } finally {
@@ -149,7 +156,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
   }
 
   const toCode = (from: PendingCode['view'], email: string) => {
-    setPending(noteCode({ email, view: from, join: linkCode() }))
+    wait(noteCode({ email, view: from, join: linkCode() }))
     go('code')
   }
   const askCode = async (from: PendingCode['view'], email: string) => {
@@ -160,13 +167,14 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
     if (history.state?.view === from) toCode(from, email)
   }
   const resend = async () => {
-    await api.sendCode(pending!.email)
-    setPending(p => p && noteCode(p))
+    const asked = waiting.current!
+    await api.sendCode(asked.email)
+    if (waiting.current === asked) wait(noteCode(asked))
   }
   const otherAddress = () => {
     const from = pending!.view
     forgetCode()
-    setPending(null)
+    wait(null)
     back(from)
   }
 
@@ -176,7 +184,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
     await leave()
     setLeaving(false)
     setSent(false)
-    setPending(null)
+    wait(null)
     replace('start')
   }
 

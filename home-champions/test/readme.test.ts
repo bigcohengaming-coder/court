@@ -67,7 +67,7 @@ test('the guide names only what the app still has', () => {
 test('the guide says how mail is set up, with a code and no link, before the site goes up', () => {
   const mail = readme.slice(readme.indexOf('**מיילים עם קוד:**')).split('**בדיקה:**')[0]
   for (const said of ['smtp.gmail.com', '465', 'Confirm sign up', 'Magic link', '{{ .Token }}', '{{ .ConfirmationURL }}', 'לא לכבות את Confirm email',
-    'Allow new users to sign up', 'App password']) expect(mail, said).toContain(said)
+    'Allow new users to sign up', 'App password', '2.198.0']) expect(mail, said).toContain(said)
   // What is to be pasted into both templates.
   const html = [...mail.matchAll(/```html\n([\s\S]*?)```/g)].map(m => m[1])
   expect(html).toHaveLength(1)

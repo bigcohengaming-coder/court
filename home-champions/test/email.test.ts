@@ -293,11 +293,15 @@ test('the address is remembered for an hour, over a closed app', async () => {
   expect((await open()).email.pendingCode()).toEqual({ ...asked, sentAt: Date.now() })
   vi.setSystemTime(new Date('2026-12-25T10:59:59Z'))
   expect((await open()).email.pendingCode()).toMatchObject(asked)
-  vi.setSystemTime(new Date('2026-12-25T11:00:01Z'))
-  expect((await open()).email.pendingCode()).toBeNull()
-  // A clock that was set back would otherwise make it last.
-  vi.setSystemTime(new Date('2026-12-25T09:00:00Z'))
-  expect((await open()).email.pendingCode()).toBeNull()
+  // The second is a clock that was set back, which would otherwise make it last.
+  for (const time of ['11:00:01', '08:00:00']) {
+    vi.setSystemTime(new Date('2026-12-25T10:00:00Z'))
+    email.noteCode(asked)
+    vi.setSystemTime(new Date(`2026-12-25T${time}Z`))
+    expect((await open()).email.pendingCode()).toBeNull()
+    // The address does not stay on the phone.
+    expect([...phone.keys()], time).toEqual([])
+  }
 })
 
 test.each(['supabase', 'dev'])('it is forgotten once the code is used, and on signing out, but not on a wrong code (%s)', async which => {
@@ -321,6 +325,7 @@ test('what is not to be read there counts as nothing', async () => {
   for (const junk of ['{', 'null', '1', '{}', `{"sentAt":${Date.now()}}`]) {
     phone.set(name, junk)
     expect(email.pendingCode(), junk).toBeNull()
+    expect(phone.has(name), junk).toBe(false)
   }
 })
 
@@ -331,6 +336,13 @@ test.each(['#access_token=a&refresh_token=b&type=signup', '#error=access_denied&
     expect(await api.userId()).toBeNull()
     expect(paths()).toEqual([])
   })
+
+test('what a trip to Google left on the phone is gone at the first start, and nothing else', async () => {
+  phone.set('hc.google', '{"flow":"x","user":null,"from":"/"}')
+  phone.set('hc.username', 'noa')
+  await open()
+  expect([...phone.keys()]).toEqual(['hc.username'])
+})
 
 test('any other address is left as it is', async () => {
   for (const at of ['/', '/?tab=prizes', '/?join=ABCD2345']) expect((await open(at)).address()).toBe(at)

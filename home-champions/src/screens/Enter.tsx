@@ -100,25 +100,28 @@ type EnterCodeProps = {
 
 export function EnterCode({ pending: { email, sentAt }, enter, resend, onOther }: EnterCodeProps) {
   const left = useCountdown(sentAt + BETWEEN * 1000, BETWEEN)
-  const [busy, setBusy] = useState(false)
+  // Apart: a new code that is slow to be sent keeps nobody from typing the one they have.
+  const [checking, setChecking] = useState(false)
+  const [sending, setSending] = useState(false)
   const [said, setSaid] = useState<{ sent: true } | { error: string } | null>(null)
 
   async function check({ otp }: Values): Promise<Errors | void> {
     const code = cleanCode(otp)
     if (!code) return { otp: 'צריך את הקוד מהמייל, בספרות בלבד.' }
-    setBusy(true)
+    if (checking) return
+    setChecking(true)
     setSaid(null)
     try {
       await enter(code)
     } catch (e) {
       return { [codeOf(e) === 'BAD_CODE' ? 'otp' : 'form']: refusal(e) }
     } finally {
-      setBusy(false)
+      setChecking(false)
     }
   }
   async function again() {
-    if (busy || left) return
-    setBusy(true)
+    if (checking || sending || left) return
+    setSending(true)
     setSaid(null)
     try {
       await resend()
@@ -126,7 +129,7 @@ export function EnterCode({ pending: { email, sentAt }, enter, resend, onOther }
     } catch (e) {
       setSaid({ error: refusal(e) })
     }
-    setBusy(false)
+    setSending(false)
   }
 
   return (
@@ -140,12 +143,12 @@ export function EnterCode({ pending: { email, sentAt }, enter, resend, onOther }
       </Form>
       <div class="links">
         <p class="hint">לא הגיע? בדקו בספאם.</p>
-        <button type="button" class="link" aria-disabled={busy || left > 0} aria-describedby={left ? 'code-wait' : undefined}
+        <button type="button" class="link" aria-disabled={checking || sending || left > 0} aria-describedby={left ? 'code-wait' : undefined}
           onClick={() => { void again() }}>לשלוח קוד חדש</button>
         {left > 0 && <p class="hint" id="code-wait">אפשר לשלוח בעוד {left === 1 ? 'שנייה' : `${left} שניות`}.</p>}
         <p role="status">{said && 'sent' in said && 'נשלח קוד חדש. רק הקוד האחרון עובד.'}</p>
         {said && 'error' in said && <p class="error" role="alert">{said.error}</p>}
-        <button type="button" class="link" aria-disabled={busy} onClick={() => { if (!busy) onOther() }}>כתובת אחרת</button>
+        <button type="button" class="link" aria-disabled={checking} onClick={() => { if (!checking) onOther() }}>כתובת אחרת</button>
       </div>
     </>
   )

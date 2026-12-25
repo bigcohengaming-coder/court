@@ -76,10 +76,11 @@ export function pendingCode(): PendingCode | null {
   try {
     const pending: PendingCode | null = JSON.parse(localStorage.getItem(PENDING) ?? 'null')
     const age = Date.now() - pending!.sentAt
-    return pending!.email && age >= 0 && age < HOUR ? pending : null
-  } catch {
-    return null
-  }
+    if (pending!.email && age >= 0 && age < HOUR) return pending
+  } catch { /* nothing there, or not to be read */ }
+  // An address is not left on the phone for nothing.
+  forgetCode()
+  return null
 }
 
 export function forgetCode() {
@@ -89,8 +90,9 @@ export function forgetCode() {
 // ------------------------------------------------------------------------- links
 
 /** The app sends codes and never links. What an old link brought, a session even, is dropped from
- * the address. */
+ * the address, and so is what a trip to Google left on the phone, from when there were any. */
 export function cleanAddress() {
+  try { localStorage.removeItem('hc.google') } catch { /* nothing was kept */ }
   const query = new URLSearchParams(location.search)
   const brought = ['code', 'error', 'error_code', 'error_description'].filter(name => query.has(name))
   if (!brought.length && !/[#&](access_token|error)=/.test(location.hash)) return

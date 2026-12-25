@@ -260,6 +260,64 @@ test('a new code comes after a minute, and only it works', async ({ page }) => {
   await expect(form(page)).toBeVisible()
 })
 
+for (const next of ['the old code', 'a password'] as const) {
+  test(`a new code whose answer comes after signing in with ${next} leaves no address on the phone`, async ({ page, request }) => {
+    const home = await makeHome(request, [])
+    const { userId } = await (await request.post(`${api()}/test/user`,
+      { data: { username: 'dan', name: 'דן', email: 'dan@example.com', password: 'password-123' } })).json()
+    await home.admit({ userId, memberId: '', rpc: async (name, args = {}) =>
+      (await request.post(`${api()}/rpc/${name}`, { data: args, headers: { 'x-dev-user': userId } })).json() }, 'דן')
+    await page.clock.install()
+    await toMail(page)
+    await askCode(page, 'dan@example.com')
+    await page.clock.runFor(61_000)
+    let answer = () => {}, open = () => {}
+    const held = new Promise<void>(resolve => { answer = resolve }), closed = new Promise<void>(resolve => { open = resolve })
+    await page.route('**/auth/v1/otp', async route => {
+      await held
+      await route.fulfill({ json: {} })
+    }, { times: 1 })
+    await page.route('**/rpc/get_state', async route => {
+      await closed
+      await route.continue()
+    })
+    // Signed in, with the home still on its way: the screen is there to hear the late answer.
+    const asksForHome = page.waitForRequest('**/rpc/get_state')
+    await again(page).click()
+    if (next === 'the old code') await typeCode(page, await mailed(page, 'dan@example.com'))
+    else {
+      await button(page, 'חזרה').click()
+      await button(page, 'חזרה').click()
+      await enter(page, 'dan')
+    }
+    await asksForHome
+    const answered = page.waitForResponse('**/auth/v1/otp')
+    answer()
+    await (await answered).finished()
+    await page.clock.runFor(1000)
+    open()
+    await expect(page.getByRole('navigation', { name: 'ניווט ראשי' })).toBeVisible()
+    expect(await page.evaluate(() => localStorage.getItem('hc.code'))).toBeNull()
+  })
+}
+
+test('a resend that never answers keeps nobody from the code they have, nor sends twice', async ({ page }) => {
+  await page.clock.install()
+  await toNew(page)
+  await askCode(page)
+  const right = await mailed(page)
+  await page.clock.runFor(61_000)
+  let resends = 0
+  await page.route('**/auth/v1/otp', () => { resends++ })
+  await again(page).click()
+  await typeCode(page, other(right))
+  await expect(code(page)).toHaveAttribute('aria-invalid', 'true')
+  await again(page).click({ force: true })
+  expect(resends).toBe(1)
+  await typeCode(page, right)
+  await expect(form(page)).toBeVisible()
+})
+
 test('a new code that could not be sent is said, and may be asked for at once', async ({ page, context }) => {
   await page.clock.install()
   await toNew(page)
