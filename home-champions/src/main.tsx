@@ -3,10 +3,12 @@ import '@fontsource-variable/rubik'
 import './styles.css'
 import { render, type ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { configured } from './api'
+import { api, configured } from './api'
 import { Celebration } from './celebrate'
+import { pendingCode } from './email'
 import { messageFor } from './errors'
 import { rememberBought } from './goal'
+import { insideApp, leaveOnce } from './inapp'
 import { useKeepPush } from './push'
 import { Board } from './screens/Board'
 import { Champions } from './screens/Champions'
@@ -138,6 +140,9 @@ function Setup() {
 }
 
 render(configured ? <Home /> : <Setup />, document.getElementById('app')!)
+
+// Behind it is the screen with the same way out, for where nothing comes of this.
+if (configured && insideApp() === 'android' && !api.storedUserId() && !pendingCode()) leaveOnce()
 
 // Built apps only: in development it would serve old files.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

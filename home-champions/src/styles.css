@@ -174,6 +174,13 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 .privacy { margin: 24px 0 0; text-align: center; }
 a.link { display: inline-block; min-width: 44px; }
 
+.outside { margin-block-start: 16px; border: 2px solid var(--go); }
+.outside h2 { font-size: 1.15rem; }
+.outside > :last-child { margin-block-end: 0; }
+a.button { display: inline-flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+/* One touch marks all of it, to be copied by hand. */
+.address-text { user-select: all; -webkit-user-select: all; }
+
 [aria-disabled='true'].link { cursor: default; opacity: 0.6; }
 
 /* Google's button, by its branding rules: its colors, a logo of 20px and these spaces. */

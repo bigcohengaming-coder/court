@@ -5,9 +5,10 @@ import { forgetCode, noteCode, pendingCode, type EmailAccount, type PendingCode 
 import type { GoogleReturn } from '../google'
 import { signOut as leave } from '../push'
 import type { OutsideState } from '../types'
+import { insideApp, linkCode } from '../inapp'
 import { Button, EmptyState, PrivacyLink } from '../ui'
 import { AskCode, BETWEEN, Choose, CreateUser, EnterCode, Join, Open, SignIn } from './Enter'
-import { InstallButton, InstallSteps, linkCode, mustInstallFirst } from './Install'
+import { InstallButton, InstallSteps, mustInstallFirst, OpenOutside } from './Install'
 
 /** Whoever is signed in with a confirmed email, null if nobody is, undefined until it is known. Read
  * again with every state, since another tab may have changed it. */
@@ -86,7 +87,7 @@ const OUTSIDE = {
   }
 }
 
-/** Moves the focus to the screen's heading when the screen changes, for screen readers. */
+/** Moves the focus to the screen's own heading when the screen changes, for screen readers. */
 function useHeadingFocus(screen: string) {
   const ref = useRef<HTMLDivElement>(null)
   const before = useRef(screen)
@@ -94,7 +95,7 @@ function useHeadingFocus(screen: string) {
     if (screen === before.current) return
     before.current = screen
     // The first screen has no heading of its own, only the app's name above it.
-    const heading = ref.current?.querySelector('h2') ?? document.querySelector('h1')
+    const heading = ref.current?.querySelector<HTMLElement>('h2:not(.outside h2)') ?? document.querySelector('h1')
     if (!heading) return
     heading.tabIndex = -1
     heading.focus()
@@ -121,7 +122,9 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
   }
   const { view, go, replace, back } = useView()
   const account = useAccount(state)
-  const google = useReturned(view)
+  const returned = useReturned(view)
+  // Google refuses to sign anybody in inside another app.
+  const google = insideApp() ? undefined : returned
   // Set once the server has taken what was sent. Until a refresh succeeds, what shows is out of date.
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
@@ -251,6 +254,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
       case 'start':
         return (
           <>
+            <OpenOutside />
             <div class="intro">
               <img src="/icons/icon.svg" alt="" />
               <p>מטלות הבית במקום אחד: לוקחים, מסיימים, אוספים מטבעות ומקבלים פרסים.</p>
@@ -268,6 +272,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
 
     return (
       <>
+        {(screen === 'new' || screen === 'mail' || screen === 'signin') && <OpenOutside />}
         {screen !== 'create' && screen !== 'choose' && <button type="button" class="link" onClick={() => back()}>חזרה</button>}
         {(screen === 'new' || screen === 'mail') && (
           <AskCode key={screen} view={screen} email={pending?.email}
@@ -288,7 +293,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
         {screen === 'join' && <Join name={state.name ?? username!} done={inHome} />}
         {screen === 'open' && <Open name={state.name ?? username!} done={inHome} />}
         {screen === 'signin' && (
-          <SignIn enter={(login, password) => enter('signin', () => api.signIn(login, password))} onCode={() => go('mail')} {...google} />
+          <SignIn enter={(login, password) => enter('signin', () => api.signIn(login, password))} onCode={() => go('mail')} google={google} />
         )}
         {screen === 'create' && signedInAs(account!.email)}
         {(screen === 'new' || screen === 'mail' || screen === 'signin' || screen === 'create') && <PrivacyLink />}

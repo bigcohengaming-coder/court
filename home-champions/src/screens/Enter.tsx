@@ -9,7 +9,7 @@ import { Button, Card, Field, PasswordField } from '../ui'
 import {
   CodeField, errorsFor, filled, Form, mistakes, NameField, NewPasswordField, PinFields, UsernameField, type Errors, type Values
 } from './Form'
-import { linkCode } from './Install'
+import { linkCode } from '../inapp'
 import { newHome } from './NewHome'
 
 /** What the codes by email are refused with, where the general message does not fit. */
@@ -362,13 +362,15 @@ export function Open({ name, done }: InProps) {
   )
 }
 
-type SignInProps = WithGoogleProps & {
+type SignInProps = {
   /** Signs in and goes on from there. */
   enter: (username: string, password: string) => Promise<void>
   onCode: () => void
+  /** With Google's button too. */
+  google?: WithGoogleProps
 }
 
-export function SignIn({ enter, onCode, ...google }: SignInProps) {
+export function SignIn({ enter, onCode, google }: SignInProps) {
   async function signIn({ login, password }: Values): Promise<Errors | void> {
     const wrong: Errors = {}
     if (!filled(login)) wrong.login = 'צריך שם משתמש.'
@@ -392,8 +394,8 @@ export function SignIn({ enter, onCode, ...google }: SignInProps) {
       </Form>
       <p class="or">או</p>
       <div class="stack"><Button variant="plain" onClick={onCode}>קוד למייל</Button></div>
-      <WithGoogle {...google} />
-      <p class="hint">שכחתם את הסיסמה? נכנסים עם קוד למייל או עם Google, או מבקשים מאחד ההורים לקבוע חדשה באזור ההורים.</p>
+      {google && <WithGoogle {...google} />}
+      <p class="hint">שכחתם את הסיסמה? נכנסים עם קוד למייל{google && ' או עם Google'}, או מבקשים מאחד ההורים לקבוע חדשה באזור ההורים.</p>
     </>
   )
 }
