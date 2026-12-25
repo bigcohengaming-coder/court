@@ -64,7 +64,9 @@ export async function makeHome(request: APIRequestContext, children = ['נועה
     select household_id, $2, $3, $1, 'earn', app.week_of(now()) from public.members where id = $4`,
     [amount, kid ? 'personal' : 'group', kid?.memberId ?? null, owner.memberId])
 
-  return { owner, kids, member, admit, joinCode: join_code as string, sql, addTask, addPrize, give }
+  /** As a parent gives a task to a child. */
+  const assign = (task: string, kid: Person) => owner.rpc('assign_task', { p_task_id: task, p_member_id: kid.memberId })
+  return { owner, kids, member, admit, joinCode: join_code as string, sql, addTask, assign, addPrize, give }
 }
 
 /** Makes the context that person's phone. */

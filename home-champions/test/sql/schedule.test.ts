@@ -58,7 +58,7 @@ test('spending does not lower rank', async () => {
   const drink = await owner.rpc('save_prize', { p: { name: 'משקה', icon: '🥤', kind: 'personal', price: 20 } })
   await a.rpc('buy_prize', { p_prize_id: drink, p_request_id: crypto.randomUUID() })
   const p_task_id = await newTask(owner, { buyoutPrice: 5 })
-  await a.rpc('claim_task', { p_task_id })
+  await owner.rpc('assign_task', { p_task_id, p_member_id: a.memberId })
   await a.rpc('request_buyout', { p_task_id })
   await owner.rpc('decide_buyout', { p_task_id, p_accept: true })
 
@@ -304,7 +304,7 @@ test('who is told', async () => {
   const pizza = await save('family')
   expect(await told(() => a.rpc('buy_prize', { p_prize_id: drink, p_request_id: crypto.randomUUID() }), 'approval')).toEqual(parents)
   const bought = await newTask(owner, { buyoutPrice: 1 })
-  await a.rpc('claim_task', { p_task_id: bought })
+  await owner.rpc('assign_task', { p_task_id: bought, p_member_id: a.memberId })
   expect(await told(() => a.rpc('request_buyout', { p_task_id: bought }), 'approval')).toEqual(parents)
   expect(await told(() => a.rpc('propose_prize', { p_prize_id: pizza, p_request_id: crypto.randomUUID() }), 'approval')).toEqual([0, 0, 0, 1])
   expect(await told(async () => (await db.member()).rpc('join_household', { p_code: join_code, p_name: 'תום' }), 'approval'))

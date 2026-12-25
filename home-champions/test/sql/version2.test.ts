@@ -437,6 +437,7 @@ describe('statistics', () => {
     expect(await stats(a, a)).toEqual(none)
 
     const bought = await claimed(owner, a, { buyoutPrice: 1 })
+    await owner.rpc('assign_task', { p_task_id: bought, p_member_id: a.memberId })
     await db.sql(`insert into public.ledger (household_id, wallet, member_id, amount, kind)
       select household_id, 'personal', id, 100, 'earn' from public.members where id = $1`, [a.memberId])
     await a.rpc('request_buyout', { p_task_id: bought })

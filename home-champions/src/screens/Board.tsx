@@ -4,7 +4,7 @@ import { useListGuard } from '../guard'
 import { usePush } from '../push'
 import { kindColor } from '../progress'
 import { Account } from './Account'
-import { Who } from './Avatar'
+import { Avatar, Who } from './Avatar'
 import { Hero, heroShape, type Go } from './Hero'
 import { PhotoSubmit, useCamera } from './PhotoSubmit'
 import { PushCard, pushCard, PushSetting } from './Notifications'
@@ -14,10 +14,11 @@ import { Blank, Button, CoinIcon, Coins, ConfirmDialog, Gems, Missing, Section }
 /** A child's own tasks, the ones to act on first. */
 const MINE_ORDER: TaskStatus[] = ['claimed', 'buyout_requested', 'submitted', 'with_parent']
 
+/** With a child, and not done yet. Such a task is still on the board, for all to see. */
+const TAKEN: TaskStatus[] = ['claimed', 'buyout_requested']
+
 const DOING: Partial<Record<TaskStatus, string>> = {
-  claimed: 'בביצוע',
   submitted: 'מחכה לאישור',
-  buyout_requested: 'בקשה שהורה יעשה',
   with_parent: 'הורה עושה'
 }
 
@@ -61,12 +62,13 @@ function MyTask({ task, balance, act, onBuyout, onCamera }: {
           <Button variant={task.needsPhoto ? 'go' : 'plain'} onClick={onCamera}><span aria-hidden="true">📷</span> בוצע, עם תמונה</Button>
         </div>
         <div class="actions minor">
-          <Button variant="plain" disabled={short > 0} onClick={onBuyout}>
-            שההורה יעשה: <span class="nowrap"><bdi>{task.buyoutPrice}</bdi> <CoinIcon kind="coin" /></span>
-          </Button>
-          {!task.assignedByParent && <button type="button" class="link" onClick={on('release_task')}>להחזיר ללוח</button>}
+          {task.assignedByParent
+            ? <Button variant="plain" disabled={short > 0} onClick={onBuyout}>
+              שההורה יעשה: <span class="nowrap"><bdi>{task.buyoutPrice}</bdi> <CoinIcon kind="coin" /></span>
+            </Button>
+            : <button type="button" class="link" onClick={on('release_task')}>להחזיר ללוח</button>}
         </div>
-        {short > 0 && <p><Missing amount={short} kind="coin" /></p>}
+        {task.assignedByParent && short > 0 && <p><Missing amount={short} kind="coin" /></p>}
       </>}
       {task.status === 'buyout_requested' && <>
         <p class="status"><span aria-hidden="true">🤝</span> ביקשת שהורה יעשה</p>
@@ -84,6 +86,7 @@ export function Board({ state, act, go, say }: { state: ActiveState; act: Act; g
   const mine = tasks.filter(t => isMine(t) && MINE_ORDER.includes(t.status))
     .sort((a, b) => MINE_ORDER.indexOf(a.status) - MINE_ORDER.indexOf(b.status))
   const open = tasks.filter(t => t.status === 'open')
+  const taken = tasks.filter(t => TAKEN.includes(t.status))
   const others = tasks.filter(t => DOING[t.status] && !isMine(t))
   const done = tasks.filter(t => t.status === 'done')
 
@@ -97,12 +100,12 @@ export function Board({ state, act, go, say }: { state: ActiveState; act: Act; g
   const [, setAgain] = useState(0)
   // A card that changes, leaves or arrives, the hero's too, moves the buttons below it.
   const guard = useListGuard(JSON.stringify([
-    mine.map(t => [t.id, t.status, t.note !== null, t.buyoutPrice > balance, !!t.needsPhoto]), open.map(t => t.id), pushCard(push), heroShape(state), fresh
+    mine.map(t => [t.id, t.status, t.note !== null, t.assignedByParent, t.buyoutPrice > balance, !!t.needsPhoto]), open.map(t => t.id), pushCard(push), heroShape(state), fresh
   ]), act)
 
   const [buying, setBuying] = useState<string | null>(null)
   // Gone once the task has moved on, which closes the dialog.
-  const buyout = mine.find(t => t.id === buying && t.status === 'claimed' && balance >= t.buyoutPrice)
+  const buyout = mine.find(t => t.id === buying && t.status === 'claimed' && t.assignedByParent && balance >= t.buyoutPrice)
 
   // The task that the camera was opened for, and then the photo of it.
   const aim = useRef<string | null>(null)
@@ -136,13 +139,14 @@ export function Board({ state, act, go, say }: { state: ActiveState; act: Act; g
         </Section>
       )}
 
-      <Section title="פנויות בלוח">
+      <Section title="הלוח">
         {open.length > 0 && fresh && <p class="quiet">בוחרים מטלה, עושים אותה, והורה מאשר. ככה מרוויחים מטבעות!</p>}
         {open.map(t => (
           <TaskCard key={t.id} task={t} beside={child &&
             <Button onClick={() => { void guard.act('claim_task', { p_task_id: t.id }) }}>אני על זה!</Button>} />
         ))}
-        {!open.length && (fresh && !tasks.length
+        {!open.length && taken.length > 0 && <p class="quiet">אין מטלות פנויות כרגע.</p>}
+        {!open.length && !taken.length && (fresh && !tasks.length
           ? <Blank icon="🌱" title="עוד אין מטלות בלוח">
             <p>ברגע שההורים יוסיפו מטלה, היא תופיע כאן. על כל מטלה מקבלים מטבעות, ובמטבעות קונים פרסים.</p>
             {!members.find(m => m.id === me.id)?.avatar && <p>בינתיים אפשר לבחור תמונה: לוחצים על העיגול למעלה.</p>}
@@ -150,6 +154,21 @@ export function Board({ state, act, go, say }: { state: ActiveState; act: Act; g
           : child
             ? <Blank icon="✨" title="הלוח נקי!"><p>אין מטלות פנויות כרגע.</p></Blank>
             : <Blank icon="📋" title="אין מטלות פנויות"><p>מוסיפים מטלות בלשונית ״הורים״.</p></Blank>
+        )}
+        {taken.length > 0 && (
+          <ul class="rows" aria-label="מטלות שכבר נלקחו">
+            {taken.map(t => (
+              <li key={t.id}>
+                <span aria-hidden="true">{t.icon}</span>
+                <span>
+                  <bdi>{t.name}</bdi>
+                  <small>{isMine(t)
+                    ? <span class="who"><Avatar members={members} id={me.id} size="small" /> אצלך</span>
+                    : <Who members={members} id={t.assigneeId} />}</small>
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </Section>
       </div>

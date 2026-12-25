@@ -66,7 +66,7 @@ test('approve all: says how many and how much, approves the finished tasks and n
   const prize = await home.addPrize({ name: 'יוגורט', kind: 'personal', price: 5 })
   await mia.rpc('buy_prize', { p_prize_id: prize, p_request_id: crypto.randomUUID() })
   const asked = await home.addTask({ name: 'ד זבל', buyoutPrice: 5 })
-  await mia.rpc('claim_task', { p_task_id: asked })
+  await home.assign(asked, mia)
   await mia.rpc('request_buyout', { p_task_id: asked })
   await (await home.member()).rpc('join_household', { p_code: home.joinCode, p_name: 'תמר' })
   const box = waiting(page).getByRole('group', { name: 'כל המטלות שהסתיימו' })

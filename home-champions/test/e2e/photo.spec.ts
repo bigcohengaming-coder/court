@@ -350,7 +350,7 @@ test('a camera that was closed without a word is forgotten with the next tap', a
   // As in Safari before 16.4, which has no cancel event.
   await Promise.all([page.waitForEvent('filechooser'), cameraButton(card(page, 'קיפול כביסה')).click()])
   await expect(page.locator('[data-open]')).toHaveCount(1)
-  await page.getByRole('heading', { name: 'פנויות בלוח' }).click()
+  await page.getByRole('heading', { name: 'הלוח', exact: true }).click()
   await expect(page.locator('[data-open]')).toHaveCount(0)
 })
 

@@ -111,7 +111,7 @@ test('approvals gathers tasks, buyouts and prizes to give in one list', async ({
   await home.give(40, mia)
   for (const name of ['שטיפת כלים', 'הוצאת זבל']) {
     const id = await home.addTask({ name, buyoutPrice: 15 })
-    await mia.rpc('claim_task', { p_task_id: id })
+    await home.assign(id, mia)
     await mia.rpc('request_buyout', { p_task_id: id })
   }
   for (const name of ['משקה ריבר', 'יוגורט']) {
@@ -179,6 +179,28 @@ test('an approval can be undone from the list of the approved', async ({ page, r
   expect((await home.sql('select sum(amount)::int as n from public.ledger'))[0].n).toBe(0)
 })
 
+test('a request from before, for a task the child took, can still be accepted or refused', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const ids: string[] = []
+  for (const name of ['קיפול כביסה', 'פינוי מדיח']) {
+    const id = await home.addTask({ name, buyoutPrice: 20 })
+    await noa.rpc('claim_task', { p_task_id: id })
+    await home.sql(`update public.tasks set status = 'buyout_requested' where id = $1`, [id])
+    ids.push(id)
+  }
+  await home.give(20, noa)
+  await open(page, home.owner)
+  const request_ = (name: string) => page.getByRole('article').filter({ hasText: name })
+  await request_('קיפול כביסה').getByRole('button', { name: 'אני אעשה את זה' }).click()
+  await expect(request_('קיפול כביסה').getByRole('button', { name: 'אני אעשה את זה' })).toHaveCount(0)
+  await page.waitForTimeout(700)
+  await request_('פינוי מדיח').getByRole('button', { name: 'לא הפעם' }).click()
+  await expect(request_('פינוי מדיח')).toHaveCount(0)
+  const rows = await home.sql('select id, status from public.tasks')
+  expect(Object.fromEntries(rows.map(r => [r.id, r.status]))).toEqual({ [ids[0]]: 'with_parent', [ids[1]]: 'claimed' })
+})
+
 test('add and edit a chore', async ({ page, request }) => {
   const home = await makeHome(request)
   await open(page, home.owner)
@@ -193,6 +215,7 @@ test('add and edit a chore', async ({ page, request }) => {
   await dialog(page).getByLabel('סוג').fill('חיות')
   const price = dialog(page).getByLabel('מחיר שההורה יעשה')
   await expect(price).toHaveValue('20')
+  await expect(price).toHaveAccessibleDescription('רק למטלות שהורה מקצה לילד')
   await dialog(page).getByLabel('שווי אישי').fill('7')
   await expect(price).toHaveValue('14')
   await price.fill('30')
@@ -757,7 +780,7 @@ test('a cleared buyout price is said, not silently replaced', async ({ page, req
   const price = dialog(page).getByLabel('מחיר שההורה יעשה')
   await price.fill('')
   await price.press('Enter')
-  await expect(price).toHaveAccessibleDescription('מספר שלם, מ-1 עד 10,000.')
+  await expect(price).toHaveAccessibleDescription(/מספר שלם, מ-1 עד 10,000\.$/)
   expect(await home.sql('select 1 from public.chores')).toHaveLength(0)
 })
 

@@ -31,7 +31,7 @@ test('take, finish and get paid', async ({ page, request }) => {
   await expect(balances(page)).toContainText('3 🪙')
   expect(await pops()).toBe(0)
 
-  await region(page, 'פנויות בלוח').getByRole('button', { name: 'אני על זה!' }).click()
+  await region(page, 'הלוח').getByRole('button', { name: 'אני על זה!' }).click()
   const mine = region(page, 'המטלות שלי')
   await mine.getByRole('button', { name: 'בוצע!' }).click()
   await expect(mine).toContainText('מחכה לאישור הורה')
@@ -47,22 +47,123 @@ test('take, finish and get paid', async ({ page, request }) => {
   await expect(page.locator('details')).toContainText('קיפול כביסה')
 })
 
-test('a claimed task disappears from the other child\'s open list', async ({ page, request, browser }) => {
+/** What the board shows as taken. */
+const taken = (page: Page) => region(page, 'הלוח').getByRole('list', { name: 'מטלות שכבר נלקחו' }).getByRole('listitem')
+const free = (page: Page, name: string) => region(page, 'הלוח').getByRole('article', { name, exact: true })
+const house = (page: Page) => region(page, 'מה קורה בבית')
+
+test('a task stays on the board with the name of who took it, until it is done', async ({ page, request, browser }) => {
   const home = await makeHome(request)
-  await home.addTask({ name: 'פינוי מדיח' })
+  const task = await home.addTask({ name: 'פינוי מדיח' })
   await open(page, home.kids[0])
   const other = await phoneOf(browser, home.kids[1])
   await other.goto('/')
-  await expect(region(other, 'פנויות בלוח').getByRole('article', { name: 'פינוי מדיח' })).toBeVisible()
+  const parent = await phoneOf(browser, home.owner)
+  await parent.goto('/')
+  for (const phone of [other, parent]) await expect(free(phone, 'פינוי מדיח')).toBeVisible()
 
   await card(page, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' }).click()
-  await expect(region(other, 'פנויות בלוח').getByRole('article')).toHaveCount(0)
-  await expect(region(other, 'פנויות בלוח')).toContainText('אין מטלות פנויות')
-  await expect(region(other, 'מה קורה בבית')).toContainText('פינוי מדיח')
-  await expect(region(other, 'מה קורה בבית')).toContainText('נועה')
+  for (const phone of [other, parent]) {
+    await expect(taken(phone)).toHaveText(/פינוי מדיח.*נועה/)
+    await expect(taken(phone).locator('.avatar')).toBeVisible()
+    await expect(region(phone, 'הלוח').getByRole('button')).toHaveCount(0)
+    await expect(region(phone, 'הלוח').getByRole('article')).toHaveCount(0)
+    await expect(region(phone, 'הלוח')).toContainText('אין מטלות פנויות כרגע')
+    await expect(region(phone, 'הלוח').getByRole('heading', { level: 3 })).toHaveCount(0)
+    // Not told twice.
+    for (const title of ['מה קורה בבית', 'מה קורה עכשיו']) await expect(region(phone, title)).toHaveCount(0)
+  }
+  // Whoever has it sees it in both places, and acts on it in one.
+  await expect(taken(page)).toHaveText(/פינוי מדיח.*אצלך/)
+  await expect(taken(page)).not.toContainText('נועה')
+  await expect(region(page, 'הלוח').getByRole('button')).toHaveCount(0)
+  await region(page, 'המטלות שלי').getByRole('button', { name: 'בוצע!' }).click()
 
+  await expect(taken(page)).toHaveCount(0)
+  await expect(taken(other)).toHaveCount(0)
+  await expect(region(other, 'הלוח')).toContainText('הלוח נקי!')
+  await expect(house(other)).toContainText('פינוי מדיח')
+  await expect(house(other)).toContainText('מחכה לאישור')
+
+  // Sent back by a parent, it is on the board again.
+  await home.owner.rpc('reject_task', { p_task_id: task, p_note: null })
+  await expect(taken(other)).toHaveText(/פינוי מדיח.*נועה/)
+  await expect(house(other)).toHaveCount(0)
   await card(page, 'פינוי מדיח').getByRole('button', { name: 'להחזיר ללוח' }).click()
-  await expect(region(other, 'פנויות בלוח').getByRole('article', { name: 'פינוי מדיח' })).toBeVisible()
+  await expect(free(other, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' })).toBeVisible()
+  await expect(taken(other)).toHaveCount(0)
+
+  // And so is one that a parent takes back from a child.
+  await home.kids[1].rpc('claim_task', { p_task_id: task })
+  await expect(taken(page)).toHaveText(/פינוי מדיח.*איתי/)
+  await home.owner.rpc('return_task', { p_task_id: task })
+  await expect(free(page, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' })).toBeVisible()
+  await expect(taken(page)).toHaveCount(0)
+})
+
+test('the free ones come first, then the taken ones, however they were taken', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay, mia] = home.kids
+  const ids: Record<string, string> = {}
+  for (const name of ['א כלים', 'ב כביסה', 'ג סלון', 'ד זבל', 'ה חלונות', 'ו מיטות'])
+    ids[name] = await home.addTask({ name, buyoutPrice: 5 })
+  await noa.rpc('claim_task', { p_task_id: ids['א כלים'] })
+  await home.assign(ids['ב כביסה'], itay)
+  await home.give(20, mia)
+  for (const name of ['ג סלון', 'ד זבל']) {
+    await home.assign(ids[name], mia)
+    await mia.rpc('request_buyout', { p_task_id: ids[name] })
+  }
+  await home.owner.rpc('decide_buyout', { p_task_id: ids['ד זבל'], p_accept: true })
+  await open(page, noa)
+  await expect(taken(page)).toHaveText([/א כלים.*אצלך/, /ב כביסה.*איתי/, /ג סלון.*מיה/])
+  await expect(region(page, 'הלוח').getByRole('article')).toHaveCount(2)
+  const y = async (l: ReturnType<typeof taken>) => (await l.boundingBox())!.y
+  expect(await y(free(page, 'ו מיטות'))).toBeLessThan(await y(taken(page).first()))
+  await expect(region(page, 'הלוח')).not.toContainText('אין מטלות פנויות')
+  // A parent does it, so the child is done with it.
+  await expect(house(page).getByRole('listitem')).toHaveText([/ד זבל.*הורה עושה/])
+})
+
+test('a task that was taken a moment ago cannot be taken again, and shows whose it is', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const task = await home.addTask({ name: 'פינוי מדיח' })
+  await open(page, home.kids[1])
+  await expect(free(page, 'פינוי מדיח')).toBeVisible()
+  // This phone does not hear of it in time.
+  let held = true
+  await page.route('**/rpc/get_state', async route => {
+    while (held) await new Promise(r => setTimeout(r, 50))
+    await route.continue()
+  })
+  await home.kids[0].rpc('claim_task', { p_task_id: task })
+  await free(page, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' }).click()
+  await expect(page.locator('#app > [role=status]')).toHaveText('המטלה הזאת כבר תפוסה.')
+  held = false
+  await expect(taken(page)).toHaveText(/פינוי מדיח.*נועה/)
+  await expect(region(page, 'הלוח').getByRole('button')).toHaveCount(0)
+})
+
+test('tasks of a child who left are free again, and one whose chore was removed stays while it is held', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa, itay, mia] = home.kids
+  const left = await home.addTask({ name: 'פינוי מדיח' }), orphan = await home.addTask({ name: 'קיפול כביסה' })
+  await itay.rpc('claim_task', { p_task_id: left })
+  await mia.rpc('claim_task', { p_task_id: orphan })
+  await open(page, noa)
+  await expect(taken(page)).toHaveCount(2)
+  await home.owner.rpc('remove_member', { p_member_id: itay.memberId })
+  await expect(free(page, 'פינוי מדיח').getByRole('button', { name: 'אני על זה!' })).toBeVisible()
+  await expect(taken(page)).toHaveText([/קיפול כביסה.*מיה/])
+
+  const [{ chore_id }] = await home.sql('select chore_id from public.tasks where id = $1', [orphan])
+  await home.owner.rpc('archive_chore', { p_id: chore_id })
+  await home.owner.rpc('remove_member', { p_member_id: (await home.admit(await home.member(), 'תום')).memberId })
+  await expect(taken(page)).toHaveText([/קיפול כביסה.*מיה/])
+  // Given up, it does not come back.
+  await mia.rpc('release_task', { p_task_id: orphan })
+  await expect(taken(page)).toHaveCount(0)
+  await expect(free(page, 'קיפול כביסה')).toHaveCount(0)
 })
 
 test('an assigned task stays, and a rejection note is shown', async ({ page, request }) => {
@@ -77,12 +178,62 @@ test('an assigned task stays, and a rejection note is shown', async ({ page, req
   await expect(page.getByRole('button', { name: 'להחזיר ללוח' })).toHaveCount(0)
 })
 
+test('only a task that a parent gave can be handed to a parent', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const own = await home.addTask({ name: 'קיפול כביסה', buyoutPrice: 20 })
+  await noa.rpc('claim_task', { p_task_id: own })
+  await open(page, noa)
+  const mine = region(page, 'המטלות שלי').getByRole('article', { name: 'קיפול כביסה' })
+  await expect(mine.getByRole('button', { name: 'להחזיר ללוח' })).toBeVisible()
+  await expect(mine.getByRole('button', { name: /שההורה יעשה/ })).toHaveCount(0)
+  await expect(mine).not.toContainText('חסר')
+
+  await home.assign(own, noa)
+  await expect(mine.getByRole('button', { name: /שההורה יעשה/ })).toBeDisabled()
+  await expect(mine).toContainText('חסרים עוד 20 🪙')
+  await expect(mine.getByRole('button', { name: 'להחזיר ללוח' })).toHaveCount(0)
+})
+
+test('a request from before, for a task the child took, still waits and can be taken back', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const task = await home.addTask({ name: 'קיפול כביסה' })
+  await noa.rpc('claim_task', { p_task_id: task })
+  await home.sql(`update public.tasks set status = 'buyout_requested' where id = $1`, [task])
+  await open(page, noa)
+  await expect(taken(page)).toHaveText(/קיפול כביסה.*אצלך/)
+  await card(page, 'קיפול כביסה').getByRole('button', { name: 'לבטל את הבקשה' }).click()
+  await expect(card(page, 'קיפול כביסה').getByRole('button', { name: 'בוצע!' })).toBeVisible()
+  await expect(card(page, 'קיפול כביסה').getByRole('button', { name: /שההורה יעשה/ })).toHaveCount(0)
+})
+
+test('a phone that still offers it for a task the child took gets a plain message, and goes on', async ({ page, request }) => {
+  const home = await makeHome(request)
+  const [noa] = home.kids
+  const task = await home.addTask({ name: 'קיפול כביסה', buyoutPrice: 20 })
+  await noa.rpc('claim_task', { p_task_id: task })
+  await home.give(30, noa)
+  // As the version before showed every task.
+  await page.route('**/rpc/get_state', async route => {
+    const answer = await route.fetch(), state = await answer.json()
+    for (const t of state.tasks ?? []) t.assignedByParent = true
+    await route.fulfill({ response: answer, json: state })
+  })
+  await open(page, noa)
+  await card(page, 'קיפול כביסה').getByRole('button', { name: /שההורה יעשה/ }).click()
+  await dialog(page).getByRole('button', { name: 'לבקש מההורים' }).click()
+  await expect(page.getByText('אין לך הרשאה לפעולה הזאת.').first()).toBeVisible()
+  await dialog(page).getByRole('button', { name: 'חזרה' }).click()
+  await card(page, 'קיפול כביסה').getByRole('button', { name: 'בוצע!' }).click()
+  await expect(card(page, 'קיפול כביסה')).toContainText('מחכה לאישור הורה')
+})
+
 test('buyout button shows the price and asks for confirmation', async ({ page, request }) => {
   const home = await makeHome(request)
   const [noa] = home.kids
   for (const [name, buyoutPrice] of [['שטיפת כלים', 20], ['ניקוי חלונות', 100]] as const) {
-    const id = await home.addTask({ name, buyoutPrice })
-    await noa.rpc('claim_task', { p_task_id: id })
+    await home.assign(await home.addTask({ name, buyoutPrice }), noa)
   }
   await home.give(45, noa)
   await open(page, noa)
@@ -116,7 +267,7 @@ test('offline, a claim says so and changes nothing', async ({ page, request, con
   const home = await makeHome(request)
   await home.addTask({ name: 'הוצאת זבל' })
   await open(page, home.kids[0])
-  const open_ = region(page, 'פנויות בלוח')
+  const open_ = region(page, 'הלוח')
   await expect(open_.getByRole('article', { name: 'הוצאת זבל' })).toBeVisible()
   await context.setOffline(true)
   await open_.getByRole('button', { name: 'אני על זה!' }).click()
@@ -220,8 +371,7 @@ async function fullHome(request: Parameters<typeof makeHome>[0]) {
   for (let i = 1; i <= 6; i++) tasks.push(await home.addTask({ ...long, name: `קיפול וסידור כל הכביסה של כל המשפחה ${i}` }))
   await home.give(9999, a)
   await home.give(9999)
-  await a.rpc('claim_task', { p_task_id: tasks[0] })
-  await a.rpc('claim_task', { p_task_id: tasks[1] })
+  for (const id of tasks.slice(0, 2)) await home.assign(id, a)
   await a.rpc('request_buyout', { p_task_id: tasks[1] })
   await b.rpc('claim_task', { p_task_id: tasks[2] })
   await a.rpc('claim_task', { p_task_id: tasks[3] })
@@ -264,8 +414,8 @@ test('a parent sees the screens with nothing to claim, buy or vote on', async ({
   await expect(balances(page)).toContainText('איתי')
   await expect(balances(page)).toContainText('💎')
   await expect(region(page, 'המטלות שלי')).toHaveCount(0)
-  await expect(region(page, 'מה קורה עכשיו')).toContainText('איתי')
-  await expect(region(page, 'פנויות בלוח').getByRole('article').first()).toBeVisible()
+  await expect(taken(page).filter({ hasText: 'איתי' })).toHaveCount(1)
+  await expect(region(page, 'הלוח').getByRole('article').first()).toBeVisible()
   await expect(page.getByRole('main').getByRole('button')).toHaveText(['לבחור תמונה', 'התנתקות'])
   await page.getByRole('link', { name: 'היכל הפרסים' }).click()
   await expect(region(page, 'הצבעה משפחתית')).toBeVisible()
@@ -329,7 +479,7 @@ test('a balance below zero is shown as it is', async ({ page, request }) => {
   const home = await makeHome(request)
   const [noa] = home.kids
   const task = await home.addTask({ name: 'שטיפת כלים', buyoutPrice: 20 })
-  await noa.rpc('claim_task', { p_task_id: task })
+  await home.assign(task, noa)
   await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 20 })
   await home.give(-5, noa)
   await open(page, noa)
@@ -346,7 +496,7 @@ test('a task that a parent is doing', async ({ page, request, browser }) => {
   const home = await makeHome(request)
   const [noa, itay] = home.kids
   const task = await home.addTask({ name: 'שטיפת כלים', buyoutPrice: 20 })
-  await noa.rpc('claim_task', { p_task_id: task })
+  await home.assign(task, noa)
   await home.give(20, noa)
   await noa.rpc('request_buyout', { p_task_id: task })
   await home.owner.rpc('decide_buyout', { p_task_id: task, p_accept: true })
@@ -367,7 +517,7 @@ test('a dialog closes when its task or prize can no longer be acted on', async (
   const home = await makeHome(request)
   const [noa, itay] = home.kids
   const task = await home.addTask({ name: 'שטיפת כלים', buyoutPrice: 20 })
-  await noa.rpc('claim_task', { p_task_id: task })
+  await home.assign(task, noa)
   const prize = await home.addPrize({ name: 'משקה ריבר', kind: 'personal', price: 20 })
   await home.give(30, noa)
 
@@ -443,4 +593,38 @@ test('a winner who has since become a parent keeps her title', async ({ page, re
   await home.owner.rpc('set_member_role', { p_member_id: noa.memberId, p_role: 'parent' })
   await open(page, home.kids[1], 'champions')
   await expect(page.getByRole('article', { name: 'אלופת המטלות', exact: true })).toContainText('נועה')
+})
+
+test('the board with free and taken tasks fits a narrow phone, with large letters too', async ({ page, request }) => {
+  const shots = process.env.HC_SHOTS
+  const home = await makeHome(request, ['נועה', 'אביגיל-שושנה בת-ציון', 'מיה'])
+  const [noa, long, mia] = home.kids
+  await noa.rpc('set_avatar', { p_avatar: '🦊' })
+  const dishes = await home.addTask({ name: 'שטיפת כלים', icon: '🍽️', category: 'מטבח' })
+  await home.assign(await home.addTask({ name: 'קיפול וסידור כל הכביסה של כל המשפחה' }), long)
+  await mia.rpc('claim_task', { p_task_id: await home.addTask({ name: 'הוצאת זבל', icon: '🗑️', category: 'ניקיון' }) })
+  const windows = await home.addTask({ name: 'ניקוי חלונות', icon: '🪟', category: 'ניקיון' })
+  await noa.rpc('claim_task', { p_task_id: dishes })
+  const look = async (name: string) => {
+    await expect(region(page, 'הלוח')).toBeVisible()
+    for (const width of [320, 390]) for (const size of ['100%', '200%']) {
+      await page.setViewportSize({ width, height: 720 })
+      await page.evaluate(size => { document.documentElement.style.fontSize = size }, size)
+      expect(await faults(page), `${name} ${width} ${size}`).toEqual({ wide: 0, small: [] })
+      if (shots) await page.screenshot({ fullPage: true,
+        path: `${shots}/board-${name}-${width}${size === '200%' ? '-large' : ''}-${test.info().project.name}.png` })
+    }
+  }
+  await open(page, noa)
+  await expect(taken(page)).toHaveCount(3)
+  await look('child')
+  await signIn(page.context(), home.owner)
+  await page.reload()
+  await expect(taken(page)).toHaveCount(3)
+  await look('parent')
+  await signIn(page.context(), noa)
+  await page.reload()
+  await mia.rpc('claim_task', { p_task_id: windows })
+  await expect(taken(page)).toHaveCount(4)
+  await look('none-free')
 })

@@ -76,6 +76,7 @@ function ChoreForm({ chore, categories, act, onDone }: {
           onInput={e => setGroup(e.currentTarget.value)} />
       </div>
       <Field label="מחיר שההורה יעשה 🪙" value={buyout} inputMode="numeric" autocomplete="off" error={errors.price}
+        hint="רק למטלות שהורה מקצה לילד"
         onInput={e => setPrice(e.currentTarget.value)} />
       <fieldset class="field">
         <legend>מתי חוזרת?</legend>
