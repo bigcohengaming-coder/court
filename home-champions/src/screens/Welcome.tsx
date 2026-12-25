@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import { forgetCode, noteCode, pendingCode, type EmailAccount, type PendingCode } from '../email'
+import type { GoogleReturn } from '../google'
 import { signOut as leave } from '../push'
 import type { OutsideState } from '../types'
 import { Button, EmptyState } from '../ui'
@@ -18,11 +19,24 @@ function useAccount(state: OutsideState) {
   return account
 }
 
+/** How a trip to Google ended that brought nobody, until `view` changes. */
+function useReturned(view: string) {
+  const [returned, setReturned] = useState<Exclude<GoogleReturn, 'ok'> | null>(null)
+  const before = useRef(view)
+  useEffect(() => { void api.googleReturn().then(how => { if (how && how !== 'ok') setReturned(how) }) }, [])
+  useEffect(() => {
+    if (view !== before.current) setReturned(null)
+    before.current = view
+  }, [view])
+  return { returned, onPress: () => setReturned(null) }
+}
+
 /** The code that somebody asked for before the app was closed or reloaded: it opens on its screen,
  * with the join code that was in the address. */
 function resume(): PendingCode | null {
   const pending = pendingCode()
-  if (!pending) return null
+  // Back from Google with nobody, they see how that ended, where they left.
+  if (!pending || history.state?.returned) return pending
   const join = !linkCode() && pending.join
   const state = history.state?.view === 'code' ? history.state : { view: 'code' }
   history.replaceState(state, '', join ? `${location.pathname}?join=${encodeURIComponent(join)}` : undefined)
@@ -107,6 +121,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
   }
   const { view, go, replace, back } = useView()
   const account = useAccount(state)
+  const google = useReturned(view)
   // Set once the server has taken what was sent. Until a refresh succeeds, what shows is out of date.
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
@@ -129,7 +144,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
       return view === 'join' || view === 'open' ? view : 'choose'
     }
     if (account === undefined) return 'loading'
-    // Someone who entered a code and has not finished the form, now or an earlier time.
+    // Someone who entered a code or came from Google, and has not finished the form, now or an earlier time.
     if (account) return 'create'
     if (view === 'code') return pending ? 'code' : 'start'
     return view === 'new' || view === 'mail' || view === 'signin' ? view : 'start'
@@ -255,7 +270,8 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
         {screen !== 'create' && screen !== 'choose' && <button type="button" class="link" onClick={() => back()}>חזרה</button>}
         {(screen === 'new' || screen === 'mail') && (
           <AskCode key={screen} view={screen} email={pending?.email}
-            send={email => askCode(screen, email)} skip={email => toCode(screen, email)} />
+            send={email => askCode(screen, email)} skip={email => toCode(screen, email)}
+            google={screen === 'new' ? google : undefined} />
         )}
         {screen === 'code' && (
           <EnterCode pending={pending!} resend={resend} onOther={otherAddress}
@@ -271,7 +287,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
         {screen === 'join' && <Join name={state.name ?? username!} done={inHome} />}
         {screen === 'open' && <Open name={state.name ?? username!} done={inHome} />}
         {screen === 'signin' && (
-          <SignIn enter={(login, password) => enter('signin', () => api.signIn(login, password))} onCode={() => go('mail')} />
+          <SignIn enter={(login, password) => enter('signin', () => api.signIn(login, password))} onCode={() => go('mail')} {...google} />
         )}
         {screen === 'create' && signedInAs(account!.email)}
         {username && screen !== 'signin' && screen !== 'code' && signedInAs(username)}

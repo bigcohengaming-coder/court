@@ -121,6 +121,14 @@ export async function withCode(page: Page, email = 'noa@example.com') {
   await typeCode(page, await mailed(page, email))
 }
 
+/** To the pretended Google (test/dev-server.ts) and back, as that person. */
+export async function withGoogle(page: Page, email = 'noa@example.com', name = 'נועה כהן') {
+  await page.getByRole('button', { name: 'להמשיך עם Google' }).click()
+  await page.getByLabel('Email').fill(email)
+  await page.getByLabel('Name').fill(name)
+  await page.getByRole('button', { name: 'Continue' }).click()
+}
+
 /** Makes a new user, from the first screen, and goes on to the choice. */
 export async function newUser(page: Page, { name = 'נועה', username = 'noa', password = PASSWORD, email = 'noa@example.com' } = {}) {
   await page.getByRole('button', { name: 'יצירת משתמש חדש' }).click()

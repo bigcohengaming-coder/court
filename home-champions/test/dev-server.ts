@@ -1,7 +1,7 @@
-// A stand-in for Supabase while developing: RPCs, sign-in, codes by email and change events over a
+// A stand-in for Supabase while developing: RPCs, sign-in, codes by email, Google and change events over a
 // throwaway Postgres. It runs any SQL sent to it, so it listens on 127.0.0.1 only and
 // refuses web pages that are not on this machine.
-import { randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { serve, type Deps } from '../supabase/functions/account/handler.ts'
@@ -21,6 +21,22 @@ const send = (res: ServerResponse, status: number, body: unknown) => {
   res.end(JSON.stringify(body ?? null))
 }
 
+const escaped = (text: string) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+
+/** In place of Google's page: anyone may be picked. */
+const googlePage = (redirect: string, challenge: string) => `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Pretend Google</title><h1>Pretend Google</h1>
+<form action="/auth/v1/callback">
+  <input type="hidden" name="redirect_to" value="${escaped(redirect)}">
+  <input type="hidden" name="code_challenge" value="${escaped(challenge)}">
+  <p><label>Email <input name="email" value="noa@example.com"></label></p>
+  <p><label>Name <input name="name" value="נועה כהן"></label></p>
+  <p><button name="do" value="pick">Continue</button>
+  <button name="do" value="cancel">Cancel</button>
+  <button name="do" value="fail">Fail</button></p>
+</form></html>`
+
 /** With no pgUrl, starts a Postgres of its own and stops it on close. */
 export async function startDevServer({ port = 8787, pgUrl, onMail }: {
   port?: number; pgUrl?: string
@@ -30,7 +46,9 @@ export async function startDevServer({ port = 8787, pgUrl, onMail }: {
   const cluster = pgUrl ? undefined : await startCluster()
   const db = await freshDb(pgUrl ?? cluster!.url)
   /** By email. No password until one is chosen in the app. */
-  const accounts = new Map<string, { userId: string; password?: string; confirmedAt?: string }>()
+  const accounts = new Map<string, { userId: string; password?: string; confirmedAt?: string; name?: string }>()
+  /** Who is on the way back from Google, by the code they were given. */
+  const trips = new Map<string, { challenge: string; email: string }>()
   /** The last code sent to an address, whether it was used or not. Only the last one works. */
   const codes = new Map<string, { code: string; sentAt: number; used?: true }>()
   /** How far a test has moved the time that codes go by. */
@@ -54,17 +72,19 @@ export async function startDevServer({ port = 8787, pgUrl, onMail }: {
   }
 
   /** The user of an address, made at the first time. Once confirmed, for good. */
-  async function userOf(email: string, { confirmed = true, provider = 'email' } = {}) {
+  async function userOf(email: string, { confirmed = true, provider = 'email', name }: { confirmed?: boolean; provider?: string; name?: string } = {}) {
     let account = accounts.get(email)
     if (!account) accounts.set(email, account = { userId: randomUUID() })
     if (confirmed) account.confirmedAt ??= new Date().toISOString()
+    // What Google calls them.
+    if (name) account.name = name
     await db.newcomer(account.userId, { email, provider, confirmed: account.confirmedAt !== undefined })
     return account
   }
   /** As much of Supabase's session as the app looks at. */
   function sessionFor(email: string) {
-    const { userId, confirmedAt } = accounts.get(email)!
-    return { access_token: `dev-${sessionOf(userId)}`, user: { id: userId, email, email_confirmed_at: confirmedAt } }
+    const { userId, confirmedAt, name } = accounts.get(email)!
+    return { access_token: `dev-${sessionOf(userId)}`, user: { id: userId, email, email_confirmed_at: confirmedAt, user_metadata: { full_name: name } } }
   }
 
   // For the real account function: what Supabase's admin calls and sign-in do.
@@ -106,6 +126,37 @@ export async function startDevServer({ port = 8787, pgUrl, onMail }: {
       res.on('close', () => streams.delete(res))
       return
     }
+    if (req.method === 'GET' && path.pathname === '/auth/v1/settings') return send(res, 200, { external: { google: true } })
+    if (req.method === 'GET' && path.pathname === '/auth/v1/authorize') {
+      const asked = Object.fromEntries(path.searchParams)
+      if (asked.provider !== 'google') refuse('validation_failed')
+      // Supabase has a list of these, and leads elsewhere otherwise.
+      if (!LOCAL_ORIGIN.test(new URL(asked.redirect_to).origin)) refuse('bad_redirect')
+      if (!asked.code_challenge || asked.code_challenge_method !== 's256') refuse('validation_failed')
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      return res.end(googlePage(asked.redirect_to, asked.code_challenge))
+    }
+    if (req.method === 'GET' && path.pathname === '/auth/v1/callback') {
+      const { do: what, redirect_to, code_challenge: challenge, email = '', name = '' } = Object.fromEntries(path.searchParams)
+      const back = new URL(redirect_to)
+      if (!LOCAL_ORIGIN.test(back.origin)) refuse('bad_redirect')
+      if (what === 'pick') {
+        const code = randomUUID(), address = email.trim().toLowerCase()
+        await userOf(address, { provider: 'google', name })
+        trips.set(code, { challenge, email: address })
+        back.searchParams.set('code', code)
+      } else {
+        const said = new URLSearchParams(what === 'cancel'
+          ? { error: 'access_denied', error_description: 'The user denied the request' }
+          : { error: 'server_error', error_code: 'unexpected_failure', error_description: 'Unable to exchange external code' })
+        said.forEach((v, k) => back.searchParams.set(k, v))
+        // Both here and there, and with this mark.
+        said.set('sb', '')
+        back.hash = said.toString()
+      }
+      res.writeHead(302, { location: back.href })
+      return res.end()
+    }
     if (req.method !== 'POST') return send(res, 404, { message: 'NOT_FOUND' })
     if (path.pathname === '/functions/v1/account') {
       const { authorization = '' } = req.headers
@@ -119,6 +170,13 @@ export async function startDevServer({ port = 8787, pgUrl, onMail }: {
       const session = req.headers['x-dev-user'] as string | undefined
       if (!session) return send(res, 400, { message: 'permission denied: signed out' })
       return send(res, 200, await signedIn(session).rpc(path.pathname.slice('/rpc/'.length), body))
+    }
+    if (path.pathname === '/auth/v1/token') {
+      const { auth_code, code_verifier } = body
+      const flow = trips.get(auth_code) ?? refuse('flow_state_not_found', 404)
+      if (createHash('sha256').update(String(code_verifier)).digest('base64url') !== flow.challenge) refuse('bad_code_verifier')
+      trips.delete(auth_code)
+      return send(res, 200, sessionFor(flow.email))
     }
     if (path.pathname === '/auth/v1/otp') {
       const email = String(body.email).trim().toLowerCase()
@@ -174,6 +232,7 @@ export async function startDevServer({ port = 8787, pgUrl, onMail }: {
       accounts.clear()
       resets.clear()
       codes.clear()
+      trips.clear()
       ahead = 0
       return send(res, 200, null)
     }

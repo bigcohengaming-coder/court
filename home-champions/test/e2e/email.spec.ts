@@ -43,7 +43,6 @@ const refuse = (page: Page, route: string, status: number, code: string, times =
 test('from an address to a home', async ({ page }) => {
   await toNew(page)
   await expect(heading(page, 'יצירת משתמש חדש')).toBeFocused()
-  await expect(page.getByText('Google')).toHaveCount(0)
   await askCode(page, ' Noa@Example.com ')
   await expect(page.locator('main h2')).toBeFocused()
   await expect(page.locator('main')).toContainText(NOA)
@@ -333,6 +332,7 @@ test('a new code that could not be sent is said, and may be asked for at once', 
   await expect(page.getByRole('alert')).toContainText('השרת לא הצליח לשלוח את המייל')
   await later(page, 60)
   await again(page).click()
+  await expect(page.getByRole('status').filter({ hasText: 'נשלח קוד חדש' })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await typeCode(page, await mailed(page))
   await expect(form(page)).toBeVisible()

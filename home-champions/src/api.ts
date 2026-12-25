@@ -1,7 +1,8 @@
 // The only module that talks to a server: Supabase, or test/dev-server.ts while developing.
 import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
-import { accountOf, cleanAddress, forgetCode, notEntered, notSent, type EmailAccount, type User } from './email'
+import { accountOf, forgetCode, notEntered, notSent, type EmailAccount, type User } from './email'
 import { AppError, isPaused, toAppError } from './errors'
+import { checkGoogle, noteTrip, readArrival, type Arrival, type GoogleReturn } from './google'
 import type { State } from './types'
 import { cleanUsername } from './username'
 
@@ -20,6 +21,12 @@ export type Api = {
   /** Signs in whoever the address belongs to, as a new user if there is none. Throws BAD_CODE,
    * TOO_MANY, OFFLINE or SERVER_DOWN. After the last two the code may have been used up. */
   enterCode(email: string, code: string): Promise<void>
+  /** Leaves the page for Google's. Throws OFFLINE, SERVER_DOWN or GOOGLE_OFF, still here, if there
+   * is no way there. */
+  signInWithGoogle(): Promise<void>
+  /** How the trip to Google ended that this page was opened by. Told once: null after that, and if
+   * there was none, or if somebody signed in or out meanwhile, who then stays as they are. */
+  googleReturn(): Promise<GoogleReturn | null>
   /** Throws USERNAME_TAKEN or BAD_USERNAME if it cannot be had. */
   checkUsername(username: string): Promise<void>
   /** Makes the account of that user, whose email is confirmed. Safe to repeat after a lost answer.
@@ -59,8 +66,8 @@ const authError = (e: { message: string; status?: number; code?: string }) => {
   return known.code === 'UNKNOWN' && e.code ? new AppError(e.code) : known
 }
 
-// Before anything is rendered.
-if (typeof location !== 'undefined') cleanAddress()
+// Read before anything is rendered.
+const arrival = typeof location === 'undefined' ? null : readArrival()
 
 /** Stops where the form that was filled in would change the account that is there already. */
 function keepAccount({ username }: State, typed: string) {
@@ -87,6 +94,22 @@ const remembering = (api: Omit<Api, 'lastUsername'>): Api => ({
   },
   lastUsername: () => { try { return localStorage.getItem(LAST) } catch { return null } }
 })
+
+/** The outcome, for the first who asks. */
+const once = <T>(outcome: Promise<T>) => {
+  let told = false
+  return async () => {
+    if (told) return null
+    told = true
+    return outcome
+  }
+}
+
+/** Whoever is in by Google waits for no code by email. Before the first screen, which would open on it. */
+function landed(outcome: GoogleReturn) {
+  if (outcome === 'ok') forgetCode()
+  return outcome
+}
 
 type Tokens = { access_token: string; refresh_token: string }
 
@@ -152,6 +175,8 @@ function sessionStore() {
     /** Which users' sessions may be put on the phone. Another's stays with the client. */
     admit(which: (user: string) => boolean) { admits = which },
     detached: () => own !== null && !homeless,
+    /** Leaves the phone as it is, with whatever session is there. */
+    letGo() { own ??= new Map() },
     /** Takes the session off the phone. */
     detach() {
       if (own) return
@@ -168,8 +193,8 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
     const storage = sessionStore()
     const supabase = createClient(url!, key!, {
       global: { fetch: patientFetch },
-      // Nobody is signed in from a link.
-      auth: { storage, storageKey: SESSION, detectSessionInUrl: false }
+      // The client leaves the address alone: src/google.ts knows which returns were asked for here.
+      auth: { storage, storageKey: SESSION, flowType: 'pkce', detectSessionInUrl: false }
     })
     // Not the event's session: that is also null when an expired one cannot be renewed offline.
     // Deferred: calling Supabase from inside this callback deadlocks it.
@@ -178,7 +203,8 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
     // Rejects once the session is signed out, for the calls that still wait for it.
     const ended = new Promise<never>((_, reject) => { end = () => reject(new AppError('OFFLINE')) })
     ended.catch(() => {})
-    return { supabase, storage, ended, end }
+    // `arriving`: whoever comes from Google may be about to be signed in.
+    return { supabase, storage, ended, end, arriving: Promise.resolve() as Promise<unknown> }
   }
   /** One for each session: signing out replaces it. */
   let current: ReturnType<typeof connect> | undefined
@@ -187,12 +213,11 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
   const tell = () => listeners.forEach(cb => cb(storedUserId()))
   // supabase-js takes a refresh answered with 540 or 402 for a refused session, and signs the phone
   // out for good. A 503 it takes for a server in trouble: it keeps the session and tries again.
-  const CODES = ['/auth/v1/otp', '/auth/v1/verify']
   const onPaused = new Set<() => void>()
   async function patientFetch(input: RequestInfo | URL, init?: RequestInit) {
     const { pathname } = new URL(input instanceof Request ? input.url : input)
     // Given up for good: a code that is taken later than that signs nobody in.
-    const signal = CODES.includes(pathname) ? AbortSignal.timeout(TIMEOUT) : init?.signal
+    const signal = pathname === '/auth/v1/verify' ? AbortSignal.timeout(TIMEOUT) : init?.signal
     const answer = await fetch(input, { ...init, signal })
     if (!pathname.startsWith('/auth/v1/') || !isPaused(answer.status)) return answer
     onPaused.forEach(f => f())
@@ -204,6 +229,7 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
   const storedUserId = (): string | null => storedUser()?.id ?? null
 
   const sessionOf = async (at: ReturnType<typeof connect>) => {
+    await at.arriving
     if (at !== current) throw new AppError('OFFLINE')
     const { supabase } = at
     // It tries again for half a minute before giving up. A paused server is worth saying at once.
@@ -246,22 +272,67 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
     return data as T
   }
 
-  async function setPassword(token: string, password: string) {
-    const answer = await patientFetch(`${url}/auth/v1/user`, {
-      method: 'PUT', signal: AbortSignal.timeout(TIMEOUT), body: JSON.stringify({ password }),
-      headers: { apikey: key!, authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+  /** A call to Supabase Auth outside the client. `token`: whose it is, if anybody's. Throws under
+   * Supabase's own code. */
+  async function auth(method: string, path: string, body: object, token?: string) {
+    const answer = await patientFetch(`${url}/auth/v1/${path}`, {
+      method, signal: AbortSignal.timeout(TIMEOUT), body: JSON.stringify(body),
+      headers: { apikey: key!, 'content-type': 'application/json', ...token && { authorization: `Bearer ${token}` } }
     }).catch(() => { throw new AppError('OFFLINE') })
     if (answer.ok) return
     const said = await answer.json().catch(() => ({}))
     // Which of the two it is depends on the version of the API.
     const code = [said.error_code, said.code].find(c => typeof c === 'string')
-    // `same_password`: it was set by an earlier try, whose answer was lost.
-    if (code !== 'same_password') throw authError({ message: said.msg ?? '', status: answer.status, code })
+    throw authError({ message: said.msg ?? '', status: answer.status, code })
   }
+
+  /** `same_password`: it was set by an earlier try, whose answer was lost. */
+  const setPassword = (token: string, password: string) =>
+    auth('PUT', 'user', { password }, token).catch(e => { if (e.code !== 'same_password') throw e })
+
+  /** False when it is too late for this phone: the session that was just begun then ends with its client. */
+  function stays(at: ReturnType<typeof connect>) {
+    if (at === current && !at.storage.detached()) return true
+    leave(at)
+    return false
+  }
+
+  /** Signs in whoever comes from Google, unless somebody else has signed in or out since they went. */
+  function land({ trip, ...came }: Arrival): Promise<GoogleReturn | null> {
+    const unchanged = () => storedUserId() === trip.user
+    if (!unchanged()) return Promise.resolve(null)
+    if (came.code === null) return Promise.resolve(came.outcome)
+    const at = connection()
+    at.storage.admit(user => unchanged() || storedUserId() === user)
+    const landing = at.supabase.auth.exchangeCodeForSession(came.code, { flowId: trip.flow })
+      .then(({ error }) => error ? 'failed' as const : 'ok' as const, () => 'failed' as const)
+      .then(outcome => {
+        at.storage.admit(() => true)
+        return stays(at) ? landed(outcome) : null
+      })
+    const outcome = new Promise<GoogleReturn | null>(resolve => {
+      const timer = setTimeout(() => {
+        // Somebody signed in meanwhile, and stays.
+        if (!unchanged()) return resolve(null)
+        // Said to have failed, so it may not succeed later. The phone goes on with another client.
+        at.storage.letGo()
+        if (at === current) current = undefined
+        resolve('failed')
+      }, TIMEOUT)
+      void landing.then(result => {
+        clearTimeout(timer)
+        resolve(result)
+      })
+    })
+    at.arriving = outcome
+    return outcome
+  }
+  const googleReturn = once(arrival ? land(arrival) : Promise.resolve(null))
 
   const byUsername = usernames(url!, {
     headers: { apikey: key! },
     async token() {
+      await connection().arriving
       const { supabase } = connection()
       await userId()
       return (await supabase.auth.getSession()).data.session?.access_token ?? null
@@ -279,27 +350,40 @@ function supabaseApi(): Omit<Api, 'lastUsername'> {
     ...byUsername,
     // One connection throughout, so that what was asked by one user is never sent as the next.
     rpc: (name, args) => rpcAt(connection(), name, args),
-    userId: () => userId(),
-    storedUserId,
-    account: async () => accountOf(storedUser()),
-    async sendCode(email) {
-      const { error } = await client().auth.signInWithOtp({ email })
-      // supabase-js drops the code that comes with a 500, and that is what failed mail is answered with.
-      if (!error) return
-      const { message, status, code } = error
-      notSent(authError({ message, status, code: status === 500 ? 'unexpected_failure' : code }))
+    async userId() {
+      await connection().arriving
+      return userId()
     },
+    storedUserId,
+    async account() {
+      await connection().arriving
+      return accountOf(storedUser())
+    },
+    googleReturn,
+    async signInWithGoogle() {
+      await checkGoogle(url!, { apikey: key! }, TIMEOUT)
+      const user = storedUserId()
+      const { data, error } = await client().auth.signInWithOAuth({
+        provider: 'google',
+        // Asks which account each time: a phone may be shared, and Google remembers the last one.
+        options: { redirectTo: location.origin, queryParams: { prompt: 'select_account' }, skipBrowserRedirect: true }
+      })
+      if (error) throw authError(error)
+      noteTrip(data.flowId!, user)
+      location.assign(data.url)
+    },
+    // Not with signInWithOtp: it would tie the code to a secret that stays here, as Google's is, and
+    // leave the secret on the phone.
+    sendCode: email => auth('POST', 'otp', { email, data: {}, create_user: true }).catch(notSent),
     async enterCode(email, token) {
+      await connection().arriving
       const at = connection(), before = storedUserId()
       // Whoever signs in meanwhile, in another tab, stays.
       at.storage.admit(user => [before, user].includes(storedUserId()))
       const { error } = await at.supabase.auth.verifyOtp({ email, token, type: 'email' })
       at.storage.admit(() => true)
       if (error) notEntered(authError(error))
-      if (at === current && !at.storage.detached()) return
-      // Too late for this phone, so the session that was just begun ends with its client.
-      leave(at)
-      throw new AppError('OFFLINE')
+      if (!stays(at)) throw new AppError('OFFLINE')
     },
     async createAccount(user, username, name, password) {
       const at = connection()
@@ -379,6 +463,26 @@ function devApi(base: string): Omit<Api, 'lastUsername'> {
     return json as T
   }
 
+  // As supabase-js does it (PKCE): the code from Google works only with the secret that stayed here.
+  const SECRET = 'hc.dev-verifier.'
+  const random = () => crypto.randomUUID() + crypto.randomUUID()
+  async function land({ trip, ...came }: Arrival): Promise<GoogleReturn | null> {
+    const unchanged = () => (user()?.id ?? null) === trip.user
+    if (!unchanged()) return null
+    if (came.code === null) return came.outcome
+    try {
+      const code_verifier = localStorage.getItem(SECRET + trip.flow)
+      localStorage.removeItem(SECRET + trip.flow)
+      const got = await post<{ access_token: string; user: User }>(
+        '/auth/v1/token?grant_type=pkce', { auth_code: came.code, code_verifier })
+      if (!unchanged()) return null
+      become(got.access_token, got.user)
+      return landed('ok')
+    } catch {
+      return 'failed'
+    }
+  }
+  const landing = arrival ? land(arrival) : Promise.resolve(null)
   const asUser = () => {
     const session = sessionNow()
     return session ? { 'x-dev-user': session } : undefined
@@ -408,9 +512,26 @@ function devApi(base: string): Omit<Api, 'lastUsername'> {
   return {
     ...byUsername,
     rpc,
-    userId: async () => user()?.id ?? null,
+    async userId() {
+      await landing
+      return user()?.id ?? null
+    },
     storedUserId: () => user()?.id ?? null,
-    account: async () => accountOf(user()?.user),
+    async account() {
+      await landing
+      return accountOf(user()?.user)
+    },
+    googleReturn: once(landing),
+    async signInWithGoogle() {
+      await checkGoogle(base, {}, TIMEOUT)
+      const flow = crypto.randomUUID(), secret = random()
+      localStorage.setItem(SECRET + flow, secret)
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)))
+      const code_challenge = btoa(String.fromCharCode(...hash)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+      noteTrip(flow, user()?.id ?? null)
+      location.assign(`${base}/auth/v1/authorize?${new URLSearchParams({
+        provider: 'google', redirect_to: location.origin, code_challenge, code_challenge_method: 's256', prompt: 'select_account' })}`)
+    },
     async sendCode(email) { await post('/auth/v1/otp', { email, create_user: true }).catch(notSent) },
     async enterCode(email, token) {
       const enter = entrance()

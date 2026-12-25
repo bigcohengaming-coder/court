@@ -177,7 +177,7 @@ test('the code signs in, and the phone remembers', async () => {
   expect(requests.at(-1)).toMatchObject({ path: VERIFY, body: { email: NOA, token: '123456', type: 'email' } })
   expect(storedUser()).toBe('noa')
   expect(await api.userId()).toBe('noa')
-  expect(await api.account()).toEqual({ id: 'noa', email: NOA })
+  expect(await api.account()).toEqual({ id: 'noa', email: NOA, name: '' })
   await vi.waitFor(() => expect(seen.at(-1)).toBe('noa'))
   expect(await (await open()).api.userId()).toBe('noa')
 })
@@ -337,13 +337,6 @@ test.each(['#access_token=a&refresh_token=b&type=signup', '#error=access_denied&
     expect(paths()).toEqual([])
   })
 
-test('what a trip to Google left on the phone is gone at the first start, and nothing else', async () => {
-  phone.set('hc.google', '{"flow":"x","user":null,"from":"/"}')
-  phone.set('hc.username', 'noa')
-  await open()
-  expect([...phone.keys()]).toEqual(['hc.username'])
-})
-
 test('any other address is left as it is', async () => {
   for (const at of ['/', '/?tab=prizes', '/?join=ABCD2345']) expect((await open(at)).address()).toBe(at)
 })
@@ -356,10 +349,15 @@ test('only someone whose email is confirmed is one, however they came', async ()
     if (stored) phone.set('hc.auth', JSON.stringify(stored))
     return (await open()).api.account()
   }
-  const noa = { id: 'noa', email: NOA }
+  const noa = { id: 'noa', email: NOA, name: '' }
   expect(await accountOf(null)).toBeNull()
   expect(await accountOf(session('noa'))).toEqual(noa)
-  expect(await accountOf(session('noa', { app_metadata: { providers: ['google'] }, user_metadata: { full_name: 'נועה כהן' } }))).toEqual(noa)
+  expect(await accountOf(session('noa', { app_metadata: { providers: ['google'] }, user_metadata: { full_name: 'נועה כהן' } })))
+    .toEqual({ ...noa, name: 'נועה כהן' })
+  const named = (full_name: unknown) => accountOf(session('noa', { user_metadata: { full_name } }))
+  expect(await named(` ${'א'.repeat(29)} כהן`)).toMatchObject({ name: 'א'.repeat(29) })
+  // By characters, as the database counts them, and never through the middle of one.
+  expect(await named('a' + '🦁'.repeat(40))).toMatchObject({ name: 'a' + '🦁'.repeat(29) })
   expect(await accountOf(session('noa', { email_confirmed_at: undefined }))).toBeNull()
   expect(await accountOf(session('noa', { email: '', email_confirmed_at: undefined, is_anonymous: true }))).toBeNull()
   expect(await accountOf(session('noa', { email: 'x7k2@user.invalid' }))).toBeNull()

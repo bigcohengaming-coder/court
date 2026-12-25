@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
 import { cleanCode, cleanEmail, type EmailAccount, type PendingCode } from '../email'
 import { codeOf, messageFor } from '../errors'
+import type { GoogleReturn } from '../google'
 import type { State } from '../types'
 import { Button, Card, Field, PasswordField } from '../ui'
 import {
@@ -17,6 +18,68 @@ const refusal = (e: unknown) => {
   if (code === 'TOO_MANY') return messageFor('over_request_rate_limit')
   if (code === 'BAD_CODE') return 'הקוד לא נכון, פג תוקפו או שכבר השתמשו בו. בדקו בהודעה האחרונה, או שלחו קוד חדש.'
   return messageFor(code)
+}
+
+const RETURNED = {
+  // Google words both the same way.
+  cancelled: 'הכניסה עם Google בוטלה או נחסמה. אפשר לנסות שוב, או לקבל קוד למייל.',
+  failed: 'לא הצלחנו להיכנס עם Google. אפשר לנסות שוב, או לקבל קוד למייל.'
+}
+
+// Google's own, whose colors and proportions are not to be changed.
+const GoogleLogo = () => (
+  <svg viewBox="0 0 48 48" aria-hidden="true">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+  </svg>
+)
+
+export type WithGoogleProps = {
+  /** How the last trip there ended, if it brought nobody. */
+  returned: Exclude<GoogleReturn, 'ok'> | null
+  /** Called when it is old news. */
+  onPress: () => void
+}
+
+function WithGoogle({ returned, onPress }: WithGoogleProps) {
+  const [error, setError] = useState<string>()
+  const [leaving, setLeaving] = useState(false)
+  useEffect(() => {
+    // The back button may bring the page back just as it was left.
+    const back = () => setLeaving(false)
+    addEventListener('pageshow', back)
+    return () => removeEventListener('pageshow', back)
+  }, [])
+  useEffect(() => {
+    if (!leaving) return
+    // Where Google's page opens over the app, nothing says that it was closed.
+    const timer = setTimeout(() => setLeaving(false), 5_000)
+    return () => clearTimeout(timer)
+  }, [leaving])
+  const go = async () => {
+    if (leaving) return
+    onPress()
+    setError(undefined)
+    setLeaving(true)
+    try {
+      await api.signInWithGoogle()
+    } catch (e) {
+      setError(messageFor(codeOf(e)))
+      setLeaving(false)
+    }
+  }
+  const said = error ?? (returned && RETURNED[returned])
+  return (
+    <>
+      {said && <p class="error" role="alert">{said}</p>}
+      <button type="button" class="google" aria-disabled={leaving} onClick={() => { void go() }}>
+        <GoogleLogo />
+        <span>{leaving ? 'רק רגע...' : 'להמשיך עם Google'}</span>
+      </button>
+    </>
+  )
 }
 
 /** What each screen that asks for an address says. */
@@ -40,9 +103,11 @@ type AskProps = {
   send: (email: string) => Promise<void>
   /** Goes on without sending. */
   skip: (email: string) => void
+  /** With Google's button too. */
+  google?: WithGoogleProps
 }
 
-export function AskCode({ view, email = '', send, skip }: AskProps) {
+export function AskCode({ view, email = '', send, skip, google }: AskProps) {
   const { title, text, hint } = ASKING[view]
   // An address that a code may have been sent to, though it was not said so.
   const [maybe, setMaybe] = useState<string | null>(null)
@@ -69,6 +134,10 @@ export function AskCode({ view, email = '', send, skip }: AskProps) {
           spellcheck={false} defaultValue={email} hint={hint} error={errors.email} />}
       </Form>
       {maybe && <div class="links"><button type="button" class="link" onClick={() => skip(maybe)}>כבר הגיע אליי קוד</button></div>}
+      {google && <>
+        <p class="or">או</p>
+        <WithGoogle {...google} />
+      </>}
     </>
   )
 }
@@ -183,7 +252,7 @@ export function CreateUser({ account, done, onExisting }: CreateProps) {
       <p>לכתובת הזאת עוד אין משתמש. נשאר רק לבחור שם משתמש וסיסמה.</p>
       <Form submit="ליצור משתמש" onSubmit={create}>
         {errors => <>
-          <NameField error={errors.name} />
+          <NameField value={account.name} error={errors.name} />
           <UsernameField error={errors.username} />
           <NewPasswordField error={errors.password} />
         </>}
@@ -293,13 +362,13 @@ export function Open({ name, done }: InProps) {
   )
 }
 
-type SignInProps = {
+type SignInProps = WithGoogleProps & {
   /** Signs in and goes on from there. */
   enter: (username: string, password: string) => Promise<void>
   onCode: () => void
 }
 
-export function SignIn({ enter, onCode }: SignInProps) {
+export function SignIn({ enter, onCode, ...google }: SignInProps) {
   async function signIn({ login, password }: Values): Promise<Errors | void> {
     const wrong: Errors = {}
     if (!filled(login)) wrong.login = 'צריך שם משתמש.'
@@ -323,7 +392,8 @@ export function SignIn({ enter, onCode }: SignInProps) {
       </Form>
       <p class="or">או</p>
       <div class="stack"><Button variant="plain" onClick={onCode}>קוד למייל</Button></div>
-      <p class="hint">שכחתם את הסיסמה? נכנסים עם קוד למייל, או מבקשים מאחד ההורים לקבוע חדשה באזור ההורים.</p>
+      <WithGoogle {...google} />
+      <p class="hint">שכחתם את הסיסמה? נכנסים עם קוד למייל או עם Google, או מבקשים מאחד ההורים לקבוע חדשה באזור ההורים.</p>
     </>
   )
 }

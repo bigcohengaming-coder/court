@@ -1,4 +1,5 @@
-// Signing up and in with a code by email, whichever server the app talks to (src/api.ts).
+// Whose email is confirmed, and signing up and in with a code by email, whichever server
+// the app talks to (src/api.ts).
 import { AppError } from './errors'
 
 /** As typed or pasted, which may bring along marks that nobody sees. */
@@ -37,17 +38,21 @@ export const notSent = worded(SENDING), notEntered = worded(ENTERING)
 
 // ------------------------------------------------------------------------- the account
 
-export type User = { id: string; email?: string; email_confirmed_at?: string }
+export type User = { id: string; email?: string; email_confirmed_at?: string; user_metadata?: { full_name?: unknown } }
 export type EmailAccount = {
   /** The user's. */
   id: string
   email: string
+  /** What Google calls them, to start the form with. Empty for whoever came with a code. */
+  name: string
 }
 
 /** Only for what the screens show: the server checks for itself whose email is confirmed. */
 export function accountOf(user: User | null | undefined): EmailAccount | null {
   if (!user?.email || !user.email_confirmed_at || user.email.endsWith('@user.invalid')) return null
-  return { id: user.id, email: user.email }
+  const name = String(user.user_metadata?.full_name ?? '').trim()
+  // As long as a name may be, counted as the database does.
+  return { id: user.id, email: user.email, name: [...name].slice(0, 30).join('').trim() }
 }
 
 // ------------------------------------------------------------------------- the code that is waited for
@@ -85,17 +90,4 @@ export function pendingCode(): PendingCode | null {
 
 export function forgetCode() {
   try { localStorage.removeItem(PENDING) } catch { /* nothing was kept */ }
-}
-
-// ------------------------------------------------------------------------- links
-
-/** The app sends codes and never links. What an old link brought, a session even, is dropped from
- * the address, and so is what a trip to Google left on the phone, from when there were any. */
-export function cleanAddress() {
-  try { localStorage.removeItem('hc.google') } catch { /* nothing was kept */ }
-  const query = new URLSearchParams(location.search)
-  const brought = ['code', 'error', 'error_code', 'error_description'].filter(name => query.has(name))
-  if (!brought.length && !/[#&](access_token|error)=/.test(location.hash)) return
-  brought.forEach(name => query.delete(name))
-  history.replaceState(history.state, '', location.pathname + (query.size ? `?${query}` : ''))
 }

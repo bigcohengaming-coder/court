@@ -50,11 +50,10 @@ test('the password snippet changes nothing for an unknown user or a short passwo
 })
 
 test('the guide names only what the app still has', () => {
-  for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״',
-    'להמשיך עם Google', 'Test users', 'console.cloud.google.com', 'Client Secret']) expect(readme).not.toContain(gone)
+  for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
   const app = ['Welcome', 'Enter', 'Account', 'Install', 'Parents', 'Board', 'PhotoSubmit'].map(f => read(`src/screens/${f}.tsx`)).join() +
     ['Approvals', 'Chores', 'Members', 'Settings', 'Starter'].map(f => read(`src/parents/${f}.tsx`)).join() + read('src/ui.tsx')
-  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'לשלוח לי קוד', 'קוד למייל', 'לשלוח קוד חדש', 'כתובת אחרת', 'כבר הגיע אליי קוד', 'ליצור משתמש',
+  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'לשלוח לי קוד', 'קוד למייל', 'לשלוח קוד חדש', 'כתובת אחרת', 'כבר הגיע אליי קוד', 'להמשיך עם Google', 'ליצור משתמש',
     'לפתוח את הבית', 'לשתף את הקוד', 'להצטרף שוב', 'המשתמש שלי',
     'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית',
     'להעתיק את הקוד', 'אישורים', 'מתחילים כאן', 'רשימה מוכנה', 'אושרו בשבוע האחרון', 'לבטל אישור', 'פרטים ותזכורות', 'הקוד הסודי', 'להוריד גיבוי',
@@ -77,6 +76,12 @@ test('the guide says how mail is set up, with a code and no link, before the sit
   const order = ['המיגרציות', 'המייל', 'קוד אחד אמיתי', 'האתר'].map(step => update.indexOf(step))
   expect(order).toEqual([...order].sort((a, b) => a - b))
   expect(order).not.toContain(-1)
+})
+
+test('the guide says how Google is set up', () => {
+  const google = readme.slice(readme.indexOf('**כניסה עם Google:**')).split('**בדיקה:**')[0]
+  for (const said of ['/auth/v1/callback', 'Client Secret', 'Test users', 'Redirect URLs']) expect(google, said).toContain(said)
+  expect(readme).toContain('https://console.cloud.google.com/auth/audience')
 })
 
 test('the guide says that every migration is run', () => {
