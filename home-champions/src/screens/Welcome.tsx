@@ -5,7 +5,7 @@ import { forgetCode, noteCode, pendingCode, type EmailAccount, type PendingCode 
 import type { GoogleReturn } from '../google'
 import { signOut as leave } from '../push'
 import type { OutsideState } from '../types'
-import { Button, EmptyState } from '../ui'
+import { Button, EmptyState, PrivacyLink } from '../ui'
 import { AskCode, BETWEEN, Choose, CreateUser, EnterCode, Join, Open, SignIn } from './Enter'
 import { InstallButton, InstallSteps, linkCode, mustInstallFirst } from './Install'
 
@@ -236,7 +236,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
           </EmptyState>
         )
       case 'install':
-        return <InstallSteps />
+        return <><InstallSteps /><PrivacyLink /></>
       case 'rejected':
       case 'removed':
         return (
@@ -261,6 +261,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
               <Button variant="plain" onClick={() => go('signin')}>כבר יש לי משתמש</Button>
               <InstallButton />
             </div>
+            <PrivacyLink />
           </>
         )
     }
@@ -290,6 +291,7 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
           <SignIn enter={(login, password) => enter('signin', () => api.signIn(login, password))} onCode={() => go('mail')} {...google} />
         )}
         {screen === 'create' && signedInAs(account!.email)}
+        {(screen === 'new' || screen === 'mail' || screen === 'signin' || screen === 'create') && <PrivacyLink />}
         {username && screen !== 'signin' && screen !== 'code' && signedInAs(username)}
       </>
     )

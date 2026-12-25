@@ -2,7 +2,7 @@
 import { useState } from 'preact/hooks'
 import { isInstalled, isIOS } from '../device'
 import type { Act, ActiveState } from '../types'
-import { Button, Field, Section } from '../ui'
+import { Button, Field, PrivacyLink, Section } from '../ui'
 import { Entry } from './Entry'
 
 function HomeForm({ state: { household }, act }: { state: ActiveState; act: Act }) {
@@ -124,6 +124,7 @@ export function Settings({ state, act }: { state: ActiveState; act: Act }) {
         <Entry label="הקוד הסודי" icon="🔑" about={<span>להחליף את הקוד של האזור הזה</span>}><PinChange act={act} /></Entry>
         <Entry label="גיבוי" icon="💾" about={<span>לשמור עותק של הנתונים</span>}><Backup act={act} /></Entry>
       </div>
+      <PrivacyLink />
     </Section>
   )
 }

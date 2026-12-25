@@ -31,6 +31,15 @@ test('the built app is installable and reopens offline', async ({ page, context 
       for (const name of await caches.keys()) for (const r of await (await caches.open(name)).keys()) urls.push(r.url)
       return urls
     })
+    // The one other page, with the worker on.
+    const privacy = async (query = '') => {
+      await page.goto(url + 'privacy.html' + query, { timeout: 15_000 })
+      await expect(page.getByRole('heading', { name: 'פרטיות באלופי הבית' })).toBeVisible()
+    }
+    await page.reload()
+    expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true)
+    await privacy()
+    await page.goto(url)
     // Only the shell, from here.
     await page.evaluate(() => fetch('/rpc/get_state').then(r => r.text()))
     for (const u of await cached()) {
@@ -49,6 +58,7 @@ test('the built app is installable and reopens offline', async ({ page, context 
         broken = state
         await page.goto(url + '?' + state, { timeout: 15_000 })
         await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
+        await privacy('?' + state)
       }
     } finally {
       bad.closeAllConnections()
@@ -56,6 +66,7 @@ test('the built app is installable and reopens offline', async ({ page, context 
     }
 
     await context.setOffline(true)
+    await privacy()
     await page.goto(url + '?tab=board')
     await expect(page.getByRole('button', { name: 'יצירת משתמש חדש' })).toBeVisible()
     await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(234, 245, 240)')

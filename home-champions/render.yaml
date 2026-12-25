@@ -29,6 +29,9 @@ services:
       - path: /manifest.webmanifest
         name: Cache-Control
         value: no-cache
+      - path: /privacy.html
+        name: Cache-Control
+        value: no-cache
       # The names of these files change with their content.
       - path: /assets/*
         name: Cache-Control

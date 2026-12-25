@@ -21,7 +21,7 @@ test('the blueprint is a static site with the two public values and the right ca
   expect(yaml).toContain('buildCommand: npm ci && npm run build')
   expect(yaml).toContain('staticPublishPath: ./dist')
   for (const name of Object.keys(both)) expect(yaml).toMatch(new RegExp(`key: ${name}\\n\\s+value: \\S+`))
-  for (const path of ['/', '/index.html', '/sw.js', '/manifest.webmanifest'])
+  for (const path of ['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/privacy.html'])
     expect(yaml).toContain(`path: ${path}\n        name: Cache-Control\n        value: no-cache\n`)
   expect(yaml).toMatch(/path: \/assets\/\*\n\s+name: Cache-Control\n\s+value: public, max-age=31536000, immutable/)
   // A missing file under /assets/ must stay missing, not turn into the page.

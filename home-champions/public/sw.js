@@ -42,7 +42,8 @@ self.addEventListener('fetch', event => {
 
   // Network first. A page from the network is not kept: the cached one must match the cached files.
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request, '/'))
+    // Every address is the app's, but for a page of its own (privacy.html).
+    event.respondWith(networkFirst(request, SHELL.includes(url.pathname) ? url.pathname : '/'))
   } else if (SHELL.includes(url.pathname)) {
     // A file under /assets/ has its content's hash in its name, so it never changes.
     event.respondWith(url.pathname.startsWith('/assets/')

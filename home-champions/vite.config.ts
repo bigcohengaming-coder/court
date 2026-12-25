@@ -49,7 +49,7 @@ function shellForWorker(): Plugin {
     },
     // Only now are the files of public/ sure to be there.
     closeBundle() {
-      const files = ['index.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
+      const files = ['index.html', 'privacy.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
         'icons/icon-512.png', 'icons/apple-touch-icon.png', ...built]
       const source = readFileSync(resolve(outDir, 'sw.js'), 'utf8')
       const hash = createHash('sha256').update(source)

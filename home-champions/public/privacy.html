@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <!-- Every line here is about what the code does (test/privacy.test.ts). A change there changes this, and the date. -->
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#EAF5F0" />
+    <title>פרטיות באלופי הבית</title>
+    <style>
+      /* The app's colors and shapes (src/styles.css). */
+      :root { color-scheme: light; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #EAF5F0;
+        color: #14323A;
+        font: 1.0625rem/1.5 'Rubik Variable', Rubik, system-ui, sans-serif;
+        overflow-wrap: anywhere;
+      }
+      main { max-width: 560px; margin-inline: auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+      h1, h2 { line-height: 1.2; margin: 0 0 0.5rem; }
+      h1 { font-size: 1.6rem; }
+      h2 { font-size: 1.3rem; }
+      p { margin: 0 0 0.75rem; }
+      ul { margin: 0; padding-inline-start: 1.25rem; }
+      li + li { margin-block-start: 0.5rem; }
+      section { background: #fff; border: 1px solid #CFE3DB; border-radius: 16px; padding: 16px; margin-block-end: 12px; }
+      section > :last-child { margin-block-end: 0; }
+      a { display: inline-block; min-width: 44px; min-height: 44px; padding-block: 8px; color: #0B7A4B; }
+      :focus-visible { outline: 3px solid #1F5FD6; outline-offset: 2px; }
+      .date { color: #4C666D; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <!-- Back to the screen that was left, where there is one. -->
+      <a href="/" onclick="if (history.length &gt; 1 &amp;&amp; document.referrer.startsWith(location.origin + '/')) { history.back(); return false }">חזרה לאפליקציה</a>
+      <h1>פרטיות באלופי הבית</h1>
+      <p>אלופי הבית היא אפליקציה משפחתית למטלות הבית. כאן כתוב מה נשמר בה, מי רואה את זה, ואיך מבקשים למחוק.</p>
+      <p class="date">עודכן ב-25 בדצמבר 2026.</p>
+
+      <section>
+        <h2>מה נשמר</h2>
+        <ul>
+          <li><strong>על כל משתמש:</strong> כתובת המייל, השם, שם המשתמש והסיסמה. הסיסמה נשמרת רק כשהיא מעורבלת, ואי אפשר לקרוא אותה.</li>
+          <li><strong>על כל אחד בבית:</strong> הורה או ילד, הדמות שנבחרה, ולילדים גם לשון הפנייה (בן או בת) והפרס שחוסכים אליו.</li>
+          <li><strong>על הבית:</strong> שם הבית, שעות התזכורות, קוד ההצטרפות, הקוד הסודי של ההורים, גם הוא מעורבל. נשמר גם עד מתי אזור ההורים פתוח.</li>
+          <li><strong>מה שקורה בבית:</strong> המטלות, מי עשה כל מטלה ומתי, הערות של הורים, המטבעות, הפרסים, הקניות, ההצבעות, תוצאות של כל שבוע והתארים.</li>
+          <li><strong>תמונות</strong> של מטלות, כשהורה ביקש תמונה.</li>
+          <li><strong>התראות,</strong> למי שהפעיל אותן: הכתובת של הטלפון בשירות ההתראות. נוסח ההתראות נשמר לכולם, ונמחק אחרי 30 יום.</li>
+          <li><strong>כניסה עם Google:</strong> Google מוסרת שם, כתובת מייל וקישור לתמונת הפרופיל. האפליקציה משתמשת רק בשם ובכתובת.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>נגד ניחוש סיסמאות וקודים</h2>
+        <ul>
+          <li>נשמרים ניסיונות כניסה (שם המשתמש שהוקלד והשעה) וניסיונות עם קוד הצטרפות שגוי.</li>
+          <li>נשמרת גם כתובת הרשת שממנה נכנסים, מעורבלת, כדי לעצור ניסיונות רבים מדי.</li>
+          <li>הרישומים האלה נחוצים לשעה לכל היותר. הישנים נמחקים כשיש ניסיון חדש, ולכן הם יכולים להישאר זמן מה.</li>
+          <li>שירות הכניסה של Supabase רושם בעצמו את מועד הכניסה, את כתובת הרשת ואת סוג הדפדפן.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>מה נשמר בטלפון</h2>
+        <p>החיבור לאפליקציה, המידע האחרון שהוצג, שם המשתמש האחרון, והעדפות קטנות. כשמחכים לקוד במייל, גם הכתובת שאליה נשלח.</p>
+        <p>בהתנתקות נמחקים החיבור והמידע שהוצג. שם המשתמש וההעדפות נשארים.</p>
+      </section>
+
+      <section>
+        <h2>מי רואה</h2>
+        <ul>
+          <li><strong>בני הבית</strong> שאושרו רואים את השמות, המטלות, ההערות, המטבעות, הפרסים והתארים של הבית.</li>
+          <li><strong>ההורים בבית</strong> רואים גם את שמות המשתמש. הם יכולים לקבוע סיסמה חדשה לכל אחד בבית, ולהוריד קובץ גיבוי של הבית, בלי סיסמאות, כתובות מייל ותמונות.</li>
+          <li><strong>תמונות</strong> מוצגות רק להורים בבית, אחרי הקוד הסודי.</li>
+          <li><strong>כתובת המייל</strong> לא מוצגת לשאר בני הבית.</li>
+          <li><strong>מי שמפעיל את האפליקציה</strong> יכול לגשת לכל מה ששמור בשרת, חוץ מהסיסמאות עצמן.</li>
+          <li><strong>בתים אחרים</strong> לא רואים כלום.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>תמונות</h2>
+        <p>תמונה נמחקת כשהורה מאשר את המטלה או מחזיר אותה. אם אף אחד לא ענה, היא נמחקת אחרי 14 יום.</p>
+        <p>לפני השליחה התמונה מוקטנת, ופרטים שהטלפון מוסיף לה, כמו המקום שבו צולמה, לא נשלחים. היא לא נכנסת לגיבוי.</p>
+      </section>
+
+      <section>
+        <h2>ילדים</h2>
+        <p>את הבית אמור לפתוח הורה. לבית קיים מצטרפים רק עם קוד, ורק אחרי שההורה שפתח את הבית מאשר.</p>
+        <p>את המשתמש עצמו יוצרים עוד לפני האישור, ולכן כדאי שהורה יהיה ליד הילד או הילדה כבר אז.</p>
+      </section>
+
+      <section>
+        <h2>דרך מי המידע עובר</h2>
+        <ul>
+          <li><strong>Supabase</strong> שומרת את הנתונים, בשרתים באיחוד האירופי.</li>
+          <li><strong>Render</strong> מגישה את קובצי האתר. נתוני הבית לא נשמרים אצלה.</li>
+          <li><strong>Gmail</strong> שולחת את הקודים, ולכן הכתובת והקוד עוברים דרכה. העתק של ההודעה יכול להישאר בתיבה ששלחה אותה.</li>
+          <li><strong>Google</strong> יודעת על הכניסה, אם נכנסים איתה.</li>
+          <li><strong>שירות ההתראות של הטלפון או הדפדפן</strong> (למשל של Apple או של Google) מעביר את ההתראות, כשתוכנן מוצפן.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>מה אין כאן</h2>
+        <p>אין פרסומות, אין מכירה של מידע, ואין מעקב אחרי השימוש.</p>
+      </section>
+
+      <section>
+        <h2>מחיקה או עותק</h2>
+        <p>אין באפליקציה כפתור שמוחק משתמש. מי שהוסר מהבית לא רואה אותו יותר, אבל השם וההיסטוריה נשארים שמורים.</p>
+        <p>כדי לבקש מחיקה או עותק של המידע, על עצמכם או על ילד או ילדה שלכם, כותבים אל:</p>
+        <p><a href="mailto:housechamiponsgame@gmail.com"><bdi dir="ltr">housechamiponsgame@gmail.com</bdi></a></p>
+        <p>כדאי לכתוב מהכתובת שאיתה נוצר המשתמש, ולציין את שם המשתמש. לא שולחים סיסמה.</p>
+      </section>
+    </main>
+  </body>
+</html>
