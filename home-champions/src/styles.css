@@ -160,7 +160,7 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 .intro img { width: 112px; height: 112px; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .links { display: flex; flex-direction: column; align-items: center; margin-block-start: 24px; }
-.links .hint { text-align: center; }
+.links .hint, .links [role] { text-align: center; }
 .link {
   min-height: 44px;
   padding: 8px;
@@ -173,26 +173,6 @@ h1[tabindex]:focus, h2[tabindex]:focus { outline: none; }
 
 [aria-disabled='true'].link { cursor: default; opacity: 0.6; }
 
-/* Google's button, by its branding rules: its colors, a logo of 20px and these spaces. */
-.google {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
-  border: 1px solid #747775;
-  border-radius: var(--radius-button);
-  background: #fff;
-  color: #1F1F1F;
-  font: 500 1rem/1.25 Roboto, 'Rubik Variable', system-ui, sans-serif;
-  cursor: pointer;
-}
-.google svg { flex: none; width: 20px; height: 20px; }
-.google[aria-disabled='true'] { cursor: default; }
-.error + .google { margin-block-start: 12px; }
-.google + .hint { margin-block-start: 8px; }
 .or { display: flex; align-items: center; gap: 12px; margin-block: 16px; color: var(--muted); }
 .or::before, .or::after { content: ''; flex: 1; border-block-start: 1px solid var(--line); }
 
@@ -260,7 +240,7 @@ h3 { font-size: 1.15rem; margin: 0; min-width: 0; }
 .actions.stack > .button { flex: none; }
 .nowrap { white-space: nowrap; }
 /* One long word, perhaps. */
-.username { overflow-wrap: anywhere; }
+.username, .address { overflow-wrap: anywhere; }
 .rows + .quiet { margin-block-start: 12px; }
 .card > .link { display: block; margin-inline: auto; }
 .status { font-weight: 600; margin-block: 8px; }

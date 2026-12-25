@@ -1,36 +1,35 @@
 // Everything before a home: which step to show, by who is signed in and what became of them.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api } from '../api'
-import type { GoogleAccount, GoogleReturn } from '../google'
+import { forgetCode, noteCode, pendingCode, type EmailAccount, type PendingCode } from '../email'
 import { signOut as leave } from '../push'
 import type { OutsideState } from '../types'
 import { Button, EmptyState } from '../ui'
-import { Choose, CreateUser, Join, NewUser, Open, SignIn } from './Enter'
+import { AskCode, BETWEEN, Choose, CreateUser, EnterCode, Join, Open, SignIn } from './Enter'
 import { InstallButton, InstallSteps, linkCode, mustInstallFirst } from './Install'
 
-/** Whoever is signed in with Google, null if nobody is, undefined until it is known. Read again with
- * every state, since another tab may have changed it. */
+/** Whoever is signed in with a confirmed email, null if nobody is, undefined until it is known. Read
+ * again with every state, since another tab may have changed it. */
 function useAccount(state: OutsideState) {
-  const [account, setAccount] = useState<GoogleAccount | null>()
+  const [account, setAccount] = useState<EmailAccount | null>()
   const read = () => { api.account().then(setAccount, () => setAccount(null)) }
   useEffect(read, [state])
   useEffect(() => api.onAuthChange(read), [])
   return account
 }
 
-/** How a trip to Google ended that brought nobody, until `view` changes. */
-function useReturned(view: string) {
-  const [returned, setReturned] = useState<Exclude<GoogleReturn, 'ok'> | null>(null)
-  const before = useRef(view)
-  useEffect(() => { void api.googleReturn().then(how => { if (how && how !== 'ok') setReturned(how) }) }, [])
-  useEffect(() => {
-    if (view !== before.current) setReturned(null)
-    before.current = view
-  }, [view])
-  return { returned, onPress: () => setReturned(null) }
+/** The code that somebody asked for before the app was closed or reloaded: it opens on its screen,
+ * with the join code that was in the address. */
+function resume(): PendingCode | null {
+  const pending = pendingCode()
+  if (!pending) return null
+  const join = !linkCode() && pending.join
+  const state = history.state?.view === 'code' ? history.state : { view: 'code' }
+  history.replaceState(state, '', join ? `${location.pathname}?join=${encodeURIComponent(join)}` : undefined)
+  return pending
 }
 
-const VIEWS = ['start', 'new', 'choose', 'join', 'open', 'signin'] as const
+const VIEWS = ['start', 'new', 'mail', 'code', 'choose', 'join', 'open', 'signin'] as const
 type View = (typeof VIEWS)[number]
 
 /** Kept in the history, so that the phone's back button goes one step back. */
@@ -54,9 +53,10 @@ function useView() {
       setView(to)
     },
     replace,
-    back() {
+    /** To the view before this one, or to `first` if the app was opened here. */
+    back(first: View = 'start') {
       if (history.state?.pushed) history.back()
-      else replace('start')
+      else replace(first)
     }
   }
 }
@@ -97,15 +97,16 @@ type WelcomeProps = {
 }
 
 export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
+  // Before the view, which it decides.
+  const [pending, setPending] = useState(resume)
   const { view, go, replace, back } = useView()
   const account = useAccount(state)
-  const google = useReturned(view)
   // Set once the server has taken what was sent. Until a refresh succeeds, what shows is out of date.
   const [sent, setSent] = useState(false)
   useEffect(() => { if (!stale) setSent(false) }, [sent, stale])
 
   // Signing in from one of the forms, which stays up until it is known what the user has.
-  const [entering, setEntering] = useState(false)
+  const [entering, setEntering] = useState<'signin' | 'code' | null>(null)
 
   const status = state.me?.status
   const { username } = state
@@ -116,15 +117,16 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
     if (sent && stale) return 'waiting'
     if (status === 'pending') return 'pending'
     if (mustInstallFirst()) return 'install'
-    if (entering) return 'signin'
+    if (entering) return entering
     if (username) {
       if (status) return view === 'join' ? 'join' : status
       return view === 'join' || view === 'open' ? view : 'choose'
     }
     if (account === undefined) return 'loading'
-    // Someone who came from Google and has not finished the form, now or an earlier time.
+    // Someone who entered a code and has not finished the form, now or an earlier time.
     if (account) return 'create'
-    return view === 'new' || view === 'signin' ? view : 'start'
+    if (view === 'code') return pending ? 'code' : 'start'
+    return view === 'new' || view === 'mail' || view === 'signin' ? view : 'start'
   }
 
   /** The server took it. A url replaces the address, once the link's join code has done its job. */
@@ -134,21 +136,47 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
     replace('start', url)
   }
   const inHome = () => done(location.pathname)
-  const enter = async (login: string, password: string) => {
-    setEntering(true)
+  const enter = async (form: 'signin' | 'code', signIn: () => Promise<void>) => {
+    setEntering(form)
     try {
-      await api.signIn(login, password)
+      await signIn()
+      forgetCode()
       await done()
+      setPending(null)
     } finally {
-      setEntering(false)
+      setEntering(null)
     }
   }
+
+  const toCode = (from: PendingCode['view'], email: string) => {
+    setPending(noteCode({ email, view: from, join: linkCode() }))
+    go('code')
+  }
+  const askCode = async (from: PendingCode['view'], email: string) => {
+    // Back from the code screen, and on again.
+    if (pending?.email === email && Date.now() - pending.sentAt < BETWEEN * 1000) return go('code')
+    await api.sendCode(email)
+    // Unless they have gone elsewhere meanwhile.
+    if (history.state?.view === from) toCode(from, email)
+  }
+  const resend = async () => {
+    await api.sendCode(pending!.email)
+    setPending(p => p && noteCode(p))
+  }
+  const otherAddress = () => {
+    const from = pending!.view
+    forgetCode()
+    setPending(null)
+    back(from)
+  }
+
   const [leaving, setLeaving] = useState(false)
   const signOut = async () => {
     setLeaving(true)
     await leave()
     setLeaving(false)
     setSent(false)
+    setPending(null)
     replace('start')
   }
 
@@ -216,8 +244,15 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
 
     return (
       <>
-        {screen !== 'create' && screen !== 'choose' && <button type="button" class="link" onClick={back}>חזרה</button>}
-        {screen === 'new' && <NewUser {...google} />}
+        {screen !== 'create' && screen !== 'choose' && <button type="button" class="link" onClick={() => back()}>חזרה</button>}
+        {(screen === 'new' || screen === 'mail') && (
+          <AskCode key={screen} view={screen} email={pending?.email}
+            send={email => askCode(screen, email)} skip={email => toCode(screen, email)} />
+        )}
+        {screen === 'code' && (
+          <EnterCode pending={pending!} resend={resend} onOther={otherAddress}
+            enter={code => enter('code', () => api.enterCode(pending!.email, code))} />
+        )}
         {screen === 'create' && (
           <CreateUser key={account!.id} account={account!} done={() => done()} onExisting={async username => {
             onExisting(username)
@@ -227,9 +262,11 @@ export function Welcome({ state, stale, refresh, onExisting }: WelcomeProps) {
         {screen === 'choose' && <Choose name={state.name ?? username!} onJoin={() => go('join')} onOpen={() => go('open')} />}
         {screen === 'join' && <Join name={state.name ?? username!} done={inHome} />}
         {screen === 'open' && <Open name={state.name ?? username!} done={inHome} />}
-        {screen === 'signin' && <SignIn enter={enter} {...google} />}
+        {screen === 'signin' && (
+          <SignIn enter={(login, password) => enter('signin', () => api.signIn(login, password))} onCode={() => go('mail')} />
+        )}
         {screen === 'create' && signedInAs(account!.email)}
-        {username && screen !== 'signin' && signedInAs(username)}
+        {username && screen !== 'signin' && screen !== 'code' && signedInAs(username)}
       </>
     )
   }

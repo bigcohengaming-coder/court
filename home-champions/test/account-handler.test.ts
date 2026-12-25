@@ -68,7 +68,7 @@ test('an address that has checked too many usernames is told nothing more', asyn
   expect(t.names()).toEqual(['begin_check'])
 })
 
-test('nobody makes a user here, but with Google', async () => {
+test('nobody makes a user here, but with Supabase itself', async () => {
   const t = setup()
   expect(await ask(t, { action: 'create', username: 'dan', password: 'right-password' })).toEqual({ status: 400, body: { error: 'BAD_INPUT' } })
   expect(t.calls).toEqual([])

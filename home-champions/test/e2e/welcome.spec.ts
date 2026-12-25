@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test'
-import { enter, fillUser, newUser, PASSWORD, withGoogle } from './home.ts'
+import { enter, fillUser, newUser, PASSWORD, withCode } from './home.ts'
 
 const OFFLINE = 'אין חיבור לאינטרנט. נסו שוב.'
 const api = () => process.env.HC_API_URL!
@@ -97,8 +97,8 @@ test('the first screen offers a new user, or signing in', async ({ page }) => {
 test('the fields say to the phone what they are', async ({ page }) => {
   await page.goto('/')
   await button(page, 'יצירת משתמש חדש').click()
-  await withGoogle(page)
-  await expect(page.getByLabel('השם שלך')).toHaveValue('נועה כהן')
+  await withCode(page)
+  await expect(page.getByLabel('השם שלך')).toHaveAttribute('autocomplete', 'given-name')
   await expect(username(page)).toHaveAttribute('autocomplete', 'username')
   await expect(username(page)).toHaveAttribute('autocapitalize', 'none')
   await expect(page.getByLabel('סיסמה')).toHaveAttribute('autocomplete', 'new-password')
@@ -162,7 +162,7 @@ test('focus moves to the heading of each new view', async ({ page }) => {
 test('a reload in the middle goes on from there, and no password was stored', async ({ page, request }) => {
   await page.goto('/?join=ABCD2345')
   await button(page, 'יצירת משתמש חדש').click()
-  await withGoogle(page)
+  await withCode(page)
   await expect(username(page)).toBeVisible()
   expect(new URL(page.url()).search).toBe('?join=ABCD2345')
   await page.reload()
@@ -178,12 +178,12 @@ test('a reload in the middle goes on from there, and no password was stored', as
 
 const existing = (page: Page) => heading(page, 'כבר יש כאן משתמש')
 
-test('one Google account on two phones: the second to finish is told of the first one\'s user, whose password stays', async ({ page, browser }) => {
+test('one address on two phones: the second to finish is told of the first one\'s user, whose password stays', async ({ page, browser }) => {
   const other = await newPhone(browser)
   for (const phone of [page, other]) {
     await phone.goto('/')
     await button(phone, 'יצירת משתמש חדש').click()
-    await withGoogle(phone)
+    await withCode(phone)
     await expect(username(phone)).toBeVisible()
   }
   await fillUser(page)
@@ -208,7 +208,7 @@ test('a form left open in one tab changes nothing of whoever signed in from anot
   await button(tab, 'כבר יש לי משתמש').click()
   await page.goto('/')
   await button(page, 'יצירת משתמש חדש').click()
-  await withGoogle(page)
+  await withCode(page)
   await expect(username(page)).toBeVisible()
   await enter(tab, 'dan', 'someone-else')
   await expect(button(tab, 'מצטרפים עם קוד')).toBeVisible()
@@ -354,7 +354,7 @@ test('a user with no home gets the choice, or signs out', async ({ page, request
 
 // ------------------------------------------------------------------------- signing in
 
-test('one user on two phones: by username in Hebrew and in capitals, and with Google', async ({ page, browser }) => {
+test('one user on two phones: by username in Hebrew and in capitals, and with a code', async ({ page, browser }) => {
   const joinCode = await openHome(page)
   const first = await newPhone(browser)
   await askToJoin(first, joinCode, { username: 'נועה.K' })
@@ -373,11 +373,11 @@ test('one user on two phones: by username in Hebrew and in capitals, and with Go
   await first.reload()
   await expect(first.getByText('45 🪙').first()).toBeVisible()
 
-  for (const google of [false, true]) {
+  for (const code of [false, true]) {
     const phone = await newPhone(browser)
     await phone.goto('/')
-    await button(phone, google ? 'יצירת משתמש חדש' : 'כבר יש לי משתמש').click()
-    if (google) await withGoogle(phone, 'mom@example.com')
+    await button(phone, code ? 'יצירת משתמש חדש' : 'כבר יש לי משתמש').click()
+    if (code) await withCode(phone, 'mom@example.com')
     else await enter(phone, 'MOM')
     await expect(board(phone)).toBeVisible()
     await expect(heading(phone, 'משפחת כהן')).toBeVisible()
@@ -448,7 +448,7 @@ test('a password can be shown, and hidden again', async ({ page }) => {
   await check()
   await button(page, 'חזרה').click()
   await button(page, 'יצירת משתמש חדש').click()
-  await withGoogle(page)
+  await withCode(page)
   await check()
   await fillUser(page)
   await button(page, 'פותחים בית חדש').click()
@@ -570,7 +570,7 @@ test('the opening screens fit a narrow phone', async ({ page }) => {
   const long = `${'long-address-'.repeat(4)}@example.com`
   await button(page, 'יצירת משתמש חדש').click()
   await fits()
-  await withGoogle(page, long)
+  await withCode(page, long)
   await expect(page.getByText(long)).toBeVisible()
   await fits()
 })

@@ -25,12 +25,15 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
     return registered.get(id)!
   }
 
-  /** Records a way in that Supabase has checked: 'google', or 'email' for a confirmed address. */
-  async function identify(id: string, provider: string, email = `${id}@example.com`) {
+  /** Someone whose email Supabase has confirmed, or not yet, with no account. */
+  async function newcomer(id: string = randomUUID(), { provider = 'email', email = `${id}@example.com`, confirmed = true } = {}) {
     await register(id)
+    await pool.query('update auth.users set email = $2, email_confirmed_at = case when $3 then now() end where id = $1',
+      [id, email, confirmed])
     await pool.query(`insert into auth.identities (provider_id, user_id, identity_data, provider)
       values ($1, $2, $3, $4) on conflict do nothing`,
-      [provider === 'email' ? id : `${provider}-${id}`, id, { sub: id, email, email_verified: true }, provider])
+      [provider === 'email' ? id : `${provider}-${id}`, id, { sub: id, email, email_verified: confirmed }, provider])
+    return asUser(id, { email })
   }
 
   const asUser = (id: string = randomUUID(), claims: object = {}): User => ({
@@ -75,16 +78,10 @@ export async function freshDb(url = process.env.HC_PG_URL!) {
   return {
     /** Someone who holds a token, and nothing more. */
     asUser,
-    identify,
-    /** Someone whom Google confirmed, with no account yet. */
-    async googleUser(id?: string) {
-      const u = asUser(id)
-      await identify(u.id, 'google')
-      return u
-    },
-    /** Someone with an account. */
+    newcomer,
+    /** Someone with an account. Made with Google, which every version of the rules takes. */
     async member(username = 'user-' + randomUUID().slice(0, 13), name = 'בן בית') {
-      const u = await this.googleUser()
+      const u = await newcomer(undefined, { provider: 'google' })
       await u.rpc('create_account', { p_username: username, p_name: name })
       return u
     },

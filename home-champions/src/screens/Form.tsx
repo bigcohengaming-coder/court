@@ -2,6 +2,7 @@
 // sets passwords with it too.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import { cleanEmail } from '../email'
 import { codeOf, messageFor } from '../errors'
 import { Button, Field, PasswordField } from '../ui'
 import { cleanUsername } from '../username'
@@ -11,7 +12,7 @@ export type Values = Record<string, string>
 export type Errors = Record<string, string>
 
 const FIELD_OF: Record<string, string> = {
-  BAD_CODE: 'code', USERNAME_TAKEN: 'username', BAD_USERNAME: 'username', weak_password: 'password'
+  BAD_CODE: 'code', USERNAME_TAKEN: 'username', BAD_USERNAME: 'username', weak_password: 'password', BAD_EMAIL: 'email'
 }
 /** The field that an error is about, if any. */
 export const fieldOf = (code: string): string | undefined => FIELD_OF[code]
@@ -31,6 +32,7 @@ const CHECKS: Record<string, (value: string) => string | false | undefined> = {
   username: value => cleanUsername(value) === null && messageFor('BAD_USERNAME'),
   password: passwordError,
   code: value => !filled(value) && 'צריך את קוד ההצטרפות.',
+  email: value => cleanEmail(value) === null && messageFor('BAD_EMAIL'),
   home: value => !filled(value) && 'איך נקרא לבית?',
   pin: value => !/^\d{4,6}$/.test(value) && 'הקוד הסודי הוא 4 עד 6 ספרות.'
 }

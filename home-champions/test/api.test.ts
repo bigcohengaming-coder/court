@@ -59,9 +59,9 @@ test('signing in goes to the function, whatever was typed', async () => {
   expect(calls[1].body.username).toBe('a@b.co')
 })
 
-test('the client leaves the address alone, and what comes back from Google needs a secret of this phone', async () => {
+test('the client signs nobody in from a link', async () => {
   await (await load()).userId().catch(() => {})
-  expect(createClient.mock.calls[0][2].auth).toMatchObject({ detectSessionInUrl: false, flowType: 'pkce' })
+  expect(createClient.mock.calls[0][2].auth).toMatchObject({ detectSessionInUrl: false })
 })
 
 test('a session that cannot be kept is not a sign-in', async () => {

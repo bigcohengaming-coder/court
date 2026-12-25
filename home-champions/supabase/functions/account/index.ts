@@ -1,4 +1,4 @@
-// Signs people in with a username, and sets new passwords. Users are made with Google, not here.
+// Signs people in with a username, and sets new passwords. Users are made with a code by email, not here.
 // Called by people who are not signed in yet, so verify_jwt is off (supabase/config.toml): the
 // handler asks for a token where one is needed, and the database checks it.
 import { createClient } from 'npm:@supabase/supabase-js@2'

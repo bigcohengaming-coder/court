@@ -22,7 +22,7 @@ test.each([
   ['Noa', 'noa'], ['  נועה ', 'נועה'], ['\u00a0NOA.K-1_\n', 'noa.k-1_'], ['ｎｏａ１', 'noa1'], ['אב', 'אב'], ['a'.repeat(20), 'a'.repeat(20)],
   ['םןץףך', 'םןץףך']
 ])('%j is kept as %j', async (typed, kept) => {
-  const u = await db.googleUser()
+  const u = await db.newcomer()
   expect(await claim(u, typed)).toEqual({ ok: true })
   expect(await usernameOf(u)).toBe(kept)
   expect(await free(typed)).toBe(false)
@@ -32,7 +32,7 @@ test.each([
 
 test.each([null, '', ' ', 'a', ' a ', 'a'.repeat(21), 'no a', 'noa@home', 'noa!', 'é1', 'שׁיר', 'נועה\u200f', 'на', 'noa\nb'])(
   '%j is not a username', async bad => {
-    const u = await db.googleUser()
+    const u = await db.newcomer()
     await expect(claim(u, bad)).rejects.toThrow('BAD_USERNAME')
     await expect(free(bad)).rejects.toThrow('BAD_USERNAME')
     await expect(begin(bad as string)).rejects.toThrow('BAD_USERNAME')

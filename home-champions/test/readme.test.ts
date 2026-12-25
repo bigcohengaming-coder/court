@@ -50,10 +50,11 @@ test('the password snippet changes nothing for an unknown user or a short passwo
 })
 
 test('the guide names only what the app still has', () => {
-  for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״']) expect(readme).not.toContain(gone)
+  for (const gone of ['בדקו את המייל', 'אישרתי', 'עם האימייל', 'קוד כניסה', 'כניסה להורה שפתח את הבית', 'מצטרפים לבית״',
+    'להמשיך עם Google', 'Test users', 'console.cloud.google.com', 'Client Secret']) expect(readme).not.toContain(gone)
   const app = ['Welcome', 'Enter', 'Account', 'Install', 'Parents', 'Board', 'PhotoSubmit'].map(f => read(`src/screens/${f}.tsx`)).join() +
     ['Approvals', 'Chores', 'Members', 'Settings', 'Starter'].map(f => read(`src/parents/${f}.tsx`)).join() + read('src/ui.tsx')
-  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'להמשיך עם Google', 'ליצור משתמש',
+  for (const name of ['יצירת משתמש חדש', 'כבר יש לי משתמש', 'פותחים בית חדש', 'מצטרפים עם קוד', 'לבקש להצטרף', 'לשלוח לי קוד', 'קוד למייל', 'לשלוח קוד חדש', 'כתובת אחרת', 'כבר הגיע אליי קוד', 'ליצור משתמש',
     'לפתוח את הבית', 'לשתף את הקוד', 'להצטרף שוב', 'המשתמש שלי',
     'התנתקות', 'בני הבית', 'סיסמה חדשה', 'להחליף סיסמה', 'הוסרו מהבית',
     'להעתיק את הקוד', 'אישורים', 'מתחילים כאן', 'רשימה מוכנה', 'אושרו בשבוע האחרון', 'לבטל אישור', 'פרטים ותזכורות', 'הקוד הסודי', 'להוריד גיבוי',
@@ -63,10 +64,22 @@ test('the guide names only what the app still has', () => {
   }
 })
 
-test('the guide says how Google is set up, and that every migration is run', () => {
-  expect(readme).toContain('https://console.cloud.google.com/auth/audience')
-  expect(readme).toContain('Test users')
-  expect(readme).toContain('לא לכבות את Confirm email')
+test('the guide says how mail is set up, with a code and no link, before the site goes up', () => {
+  const mail = readme.slice(readme.indexOf('**מיילים עם קוד:**')).split('**בדיקה:**')[0]
+  for (const said of ['smtp.gmail.com', '465', 'Confirm sign up', 'Magic link', '{{ .Token }}', '{{ .ConfirmationURL }}', 'לא לכבות את Confirm email',
+    'Allow new users to sign up', 'App password']) expect(mail, said).toContain(said)
+  // What is to be pasted into both templates.
+  const html = [...mail.matchAll(/```html\n([\s\S]*?)```/g)].map(m => m[1])
+  expect(html).toHaveLength(1)
+  expect(html[0]).toContain('{{ .Token }}')
+  expect(html[0]).not.toMatch(/URL|href|TokenHash/)
+  const update = readme.slice(readme.indexOf('**בעדכון של פרויקט קיים:**')).split('\n')[0]
+  const order = ['המיגרציות', 'המייל', 'קוד אחד אמיתי', 'האתר'].map(step => update.indexOf(step))
+  expect(order).toEqual([...order].sort((a, b) => a - b))
+  expect(order).not.toContain(-1)
+})
+
+test('the guide says that every migration is run', () => {
   const last = readdirSync(join(import.meta.dirname, '../supabase/migrations')).sort().at(-1)!
   expect(readme).toContain(`עד \`${last}\``)
 })

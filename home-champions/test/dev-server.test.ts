@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { request } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startDevServer } from './dev-server.ts'
@@ -42,59 +42,60 @@ describe('dev server', () => {
     abort.abort()
   })
 
-  // ----------------------------------------------------------------------- playing Google
+  // ----------------------------------------------------------------------- codes by email
 
-  const VERIFIER = 'v'.repeat(56)
-  const HOME = 'http://127.0.0.1:5174'
-  const authorize = (more: Record<string, string> = {}) => `/auth/v1/authorize?${new URLSearchParams({
-    provider: 'google', redirect_to: HOME, code_challenge_method: 's256',
-    code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'), ...more })}`
-  /** What pressing a button on the page does: where it leads. */
-  async function choose(fields: Record<string, string>, at = authorize()) {
-    const page = await (await fetch(server.url + at)).text()
-    const hidden = [...page.matchAll(/type="hidden" name="(\w+)" value="([^"]*)"/g)].map(m => [m[1], m[2].replaceAll('&amp;', '&')])
-    const res = await fetch(`${server.url}/auth/v1/callback?${new URLSearchParams([...hidden, ...Object.entries(fields)])}`, { redirect: 'manual' })
-    expect(res.status).toBe(302)
-    return new URL(res.headers.get('location')!)
+  const ask = (email: string) => post('/auth/v1/otp', { email, create_user: true })
+  const verify = (email: string, token: string) => post('/auth/v1/verify', { email, token, type: 'email' })
+  /** The last code that was sent there. */
+  const codeOf = async (email: string): Promise<string> => (await post('/test/code', { email })).body.code
+  const later = (seconds: number) => post('/test/later', { seconds })
+  const session = async (email: string) => {
+    expect((await ask(email)).status).toBe(200)
+    return (await verify(email, await codeOf(email))).body
   }
-  const exchange = (code: string | null, code_verifier = VERIFIER) =>
-    post('/auth/v1/token?grant_type=pkce', { auth_code: code, code_verifier })
-  const session = async (email: string, name = 'נועה כהן') =>
-    (await exchange((await choose({ do: 'pick', email, name })).searchParams.get('code'))).body
+  const EXPIRED = { status: 403, body: { code: 'otp_expired', message: 'Token has expired or is invalid' } }
 
-  it('comes back from Google with a code, which works once, and only with its verifier', async () => {
-    const back = await choose({ do: 'pick', email: 'Noa@example.com', name: 'נועה כהן' })
-    expect(back.origin + back.pathname + back.hash).toBe(`${HOME}/`)
-    expect([...back.searchParams.keys()]).toEqual(['code'])
-    const code = back.searchParams.get('code')
-    expect(await exchange(code, 'w'.repeat(56))).toMatchObject({ status: 400, body: { code: 'bad_code_verifier' } })
-    const { status, body } = await exchange(code)
+  it('sends a code, which signs in once', async () => {
+    expect(await ask('Noa@example.com')).toEqual({ status: 200, body: {} })
+    const code = await codeOf('noa@example.com')
+    expect(code).toMatch(/^\d{6}$/)
+    expect(await verify('noa@example.com', code === '000000' ? '000001' : '000000')).toEqual(EXPIRED)
+    const { status, body } = await verify('noa@example.com', code)
     expect(status).toBe(200)
-    expect(body.user).toMatchObject({ email: 'noa@example.com', app_metadata: { providers: ['google'] }, user_metadata: { full_name: 'נועה כהן' } })
+    expect(body.user).toMatchObject({ email: 'noa@example.com', email_confirmed_at: expect.any(String) })
     expect(body.access_token).toBe(`dev-${body.user.id}`)
-    expect(await exchange(code)).toMatchObject({ status: 404, body: { code: 'flow_state_not_found' } })
+    expect(await verify('noa@example.com', code)).toEqual(EXPIRED)
+    await later(60)
     // The same person the next time.
     expect((await session('noa@example.com')).user.id).toBe(body.user.id)
     expect((await session('dan@example.com')).user.id).not.toBe(body.user.id)
   })
 
-  it('cancelling and failing come back as Supabase says them, in the query and after the #', async () => {
-    for (const [what, said] of [['cancel', { error: 'access_denied' }], ['fail', { error: 'server_error', error_code: 'unexpected_failure' }]] as const) {
-      const { searchParams, hash } = await choose({ do: what })
-      const { error_description, ...rest } = Object.fromEntries(searchParams)
-      expect(rest).toEqual(said)
-      expect(error_description).toBeTruthy()
-      expect(Object.fromEntries(new URLSearchParams(hash.slice(1)))).toEqual({ ...said, error_description, sb: '' })
-    }
+  it('a new code takes a minute, and ends the one before it; an hour ends any', async () => {
+    const email = 'gal@example.com'
+    await ask(email)
+    const first = await codeOf(email)
+    await later(59)
+    expect(await ask(email)).toMatchObject({ status: 429, body: { code: 'over_email_send_rate_limit' } })
+    expect(await codeOf(email)).toBe(first)
+    await later(1)
+    expect((await ask(email)).status).toBe(200)
+    const second = await codeOf(email)
+    expect(second).not.toBe(first)
+    expect(await verify(email, first)).toEqual(EXPIRED)
+    await later(3600)
+    expect(await verify(email, second)).toEqual(EXPIRED)
+    expect((await session(email)).user.email).toBe(email)
   })
 
-  it('leads back to this machine only, and offers no other provider', async () => {
-    expect((await fetch(server.url + authorize({ redirect_to: 'https://example.com' }))).status).toBe(400)
-    expect((await fetch(server.url + authorize({ provider: 'github' }))).status).toBe(400)
-    expect(await (await fetch(`${server.url}/auth/v1/settings`)).json()).toMatchObject({ external: { google: true } })
+  it('refuses what is not an address, and other kinds of codes', async () => {
+    expect(await ask('noa')).toMatchObject({ status: 400, body: { code: 'validation_failed' } })
+    expect(await verify('nobody@example.com', '123456')).toEqual(EXPIRED)
+    await ask('kind@example.com')
+    expect((await post('/auth/v1/verify', { email: 'kind@example.com', token: await codeOf('kind@example.com'), type: 'sms' })).status).toBe(400)
   })
 
-  it('takes a new user from Google to a home, and signs them in with the password they chose', async () => {
+  it('takes a new user from the code to a home, and signs them in with the password they chose', async () => {
     const { user: { id } } = await session('tamar@example.com')
     expect((await openHome(id)).body.message).toBe('NOT_ALLOWED')
     const password = { password: 'password-123' }
@@ -105,6 +106,18 @@ describe('dev server', () => {
     expect((await openHome(id)).status).toBe(200)
     expect((await account({ action: 'sign_in', username: 'tamar', ...password })).body.access_token).toBe(`dev-${id}`)
     expect((await account({ action: 'create', username: 'dan', ...password })).status).toBe(400)
+  })
+
+  it('a user made with Google is the same user with a code', async () => {
+    const id = await user('ronit', { email: 'ronit@example.com', provider: 'google' })
+    expect((await session('ronit@example.com')).user.id).toBe(id)
+  })
+
+  it('someone who took an address without confirming it has no account, until its owner comes', async () => {
+    const id = (await post('/test/user', { email: 'taken@example.com', password: 'of-a-stranger', confirmed: false })).body.userId
+    expect((await post('/rpc/create_account', { p_username: 'taken', p_name: 'x' }, as(id))).body.message).toBe('NOT_ALLOWED')
+    expect((await session('taken@example.com')).user.id).toBe(id)
+    expect((await post('/rpc/create_account', { p_username: 'taken', p_name: 'x' }, as(id))).body).toEqual({ ok: true })
   })
 
   it('a new password set by a parent signs that user out everywhere, and nobody else', async () => {

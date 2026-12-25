@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import { createServer } from 'vite'
 import { startDevServer } from './dev-server.ts'
 
-const server = await startDevServer({ port: Number(process.env.HC_API_PORT ?? 8787) })
+const server = await startDevServer({
+  port: Number(process.env.HC_API_PORT ?? 8787),
+  onMail: (email, code) => console.log(`The code for ${email}: ${code}`)
+})
 process.env.VITE_DEV_API = server.url
 const vite = await createServer({
   root: join(import.meta.dirname, '..'),

@@ -96,18 +96,35 @@ export async function unfold(entry: Locator) {
 
 export const PASSWORD = 'password-123'
 
-/** To the pretended Google (test/dev-server.ts) and back, as that person. */
-export async function withGoogle(page: Page, email = 'noa@example.com', name = 'נועה כהן') {
-  await page.getByRole('button', { name: 'להמשיך עם Google' }).click()
-  await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Name').fill(name)
-  await page.getByRole('button', { name: 'Continue' }).click()
+/** What a person would read in the mail (test/dev-server.ts). */
+export async function mailed(page: Page, email = 'noa@example.com'): Promise<string> {
+  return (await (await page.request.post(`${api()}/test/code`, { data: { email } })).json()).code
+}
+/** Moves the time that codes go by, on the server only. */
+export const later = (page: Page, seconds: number) => page.request.post(`${api()}/test/later`, { data: { seconds } })
+
+/** Asks for a code, and stops where it is typed. */
+export async function askCode(page: Page, email = 'noa@example.com') {
+  // Somebody may have asked just now.
+  await later(page, 60)
+  await page.getByLabel('כתובת מייל').fill(email)
+  await page.getByRole('button', { name: 'לשלוח לי קוד' }).click()
+  await expect(page.getByLabel('הקוד מהמייל')).toBeVisible()
+}
+export async function typeCode(page: Page, code: string) {
+  await page.getByLabel('הקוד מהמייל').fill(code)
+  await page.getByRole('button', { name: 'להמשיך', exact: true }).click()
+}
+/** From the screen that asks for the address, as that person. */
+export async function withCode(page: Page, email = 'noa@example.com') {
+  await askCode(page, email)
+  await typeCode(page, await mailed(page, email))
 }
 
 /** Makes a new user, from the first screen, and goes on to the choice. */
 export async function newUser(page: Page, { name = 'נועה', username = 'noa', password = PASSWORD, email = 'noa@example.com' } = {}) {
   await page.getByRole('button', { name: 'יצירת משתמש חדש' }).click()
-  await withGoogle(page, email)
+  await withCode(page, email)
   await fillUser(page, { name, username, password })
 }
 

@@ -17,8 +17,8 @@ export function Account({ username, me }: Pick<ActiveState, 'username' | 'me'>) 
           await signOut()
           return { ok: true, value: null }
         }}>
-        <p>כדי לחזור צריך את שם המשתמש, <strong class="username"><bdi>{username}</bdi></strong>, ואת הסיסמה, או את חשבון Google שאיתו נוצר המשתמש.</p>
-        <p>לא זוכרים את הסיסמה, ואין גישה לחשבון Google? לפני שמתנתקים, {me.role === 'parent'
+        <p>כדי לחזור צריך את שם המשתמש, <strong class="username"><bdi>{username}</bdi></strong>, ואת הסיסמה, או גישה למייל שאיתו נוצר המשתמש.</p>
+        <p>לא זוכרים את הסיסמה, ואין גישה למייל? לפני שמתנתקים, {me.role === 'parent'
           ? 'קובעים חדשה בלשונית ״הורים״, בחלק ״בני הבית״.'
           : 'מבקשים מאחד ההורים לקבוע חדשה.'}</p>
         <p>ההתראות בטלפון הזה ייפסקו.</p>

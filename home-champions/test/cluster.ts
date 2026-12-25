@@ -26,8 +26,13 @@ const STUBS = `
   create role anon; create role authenticated; create role service_role;
   create schema extensions; create extension pgcrypto schema extensions;
   create schema auth;
-  create table auth.users (id uuid primary key);
-  -- As Supabase has it: a row for each way in that a user has proved to be theirs.
+  -- As much of these two as the app looks at, or relied on before.
+  create table auth.users (
+    id uuid primary key,
+    email text,
+    email_confirmed_at timestamptz,
+    is_anonymous boolean not null default false
+  );
   create table auth.identities (
     provider_id text not null,
     user_id uuid not null references auth.users on delete cascade,

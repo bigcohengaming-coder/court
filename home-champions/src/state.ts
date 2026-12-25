@@ -167,8 +167,8 @@ export const createAppStore = () => createStore({
 /** Tells the store who is signed in, from now on. */
 export function followUser(store: Pick<ReturnType<typeof createStore>, 'userChanged'>, auth: Pick<Api, 'onAuthChange' | 'storedUserId'>) {
   const off = auth.onAuthChange(store.userChanged)
-  // A return from Google can be done before this, and its event is gone. Without knowing who came in,
-  // the store would take their sign-out for no change, and go on showing their home.
+  // Somebody can have come in before this, from another tab, and the event is gone. Without knowing
+  // who, the store would take their sign-out for no change, and go on showing their home.
   store.userChanged(auth.storedUserId())
   return off
 }
